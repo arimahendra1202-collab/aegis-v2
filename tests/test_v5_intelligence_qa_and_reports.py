@@ -325,3 +325,20 @@ def test_v5_end_to_end_3_report_system_and_qa_pass(tmp_path: Path) -> None:
     finally:
         server.shutdown()
         server.server_close()
+
+
+def test_sanitizer_is_idempotent_on_redacted_placeholders() -> None:
+    from aegis.governance.sanitizer import UntrustedDataSanitizer
+
+    san = UntrustedDataSanitizer()
+    raw = "Set-Cookie: sessionid=super_secret_value_123456; Path=/; Authorization: Bearer eyJhbGciOiJIUzI1NiJ9"
+    first = san.sanitize(raw)
+    assert first.secrets_redacted == 2
+    assert "super_secret_value_123456" not in first.sanitized_text
+    # Second pass MUST be strictly idempotent (0 false re-detections!)
+    second = san.sanitize(first.sanitized_text)
+    assert second.secrets_redacted == 0
+    assert second.sanitized_text == first.sanitized_text
+    # Documentation placeholders like `sessionid=<token>` must not trigger false secret leakage
+    doc_check = san.sanitize("Set-Cookie: sessionid=<token>; HttpOnly; Secure")
+    assert doc_check.secrets_redacted == 0

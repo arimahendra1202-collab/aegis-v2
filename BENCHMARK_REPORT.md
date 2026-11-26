@@ -1,7 +1,7 @@
 # BENCHMARK REPORT — AEGIS V5 (Before V4 vs After V5 Upgrade)
 
-**Run ID Terakhir:** `bench-20261126T140351Z`  
-**Timestamp:** `2026-11-26 14:03:51 UTC`  
+**Run ID Terakhir:** `bench-20261126T140638Z`  
+**Timestamp:** `2026-11-26 14:06:38 UTC`  
 **Target Kalibrasi:** `v5-local-lab (Mode B Web+HTML + Mode C Deferred + Mode D SAST/OpenAPI + Patch Validation + QA Gate)`
 
 ---
@@ -19,15 +19,15 @@
 | **Business Owner Explanation & Glossary** | Executive report teknis 25 baris | **Report A (Analogi + 6 Jawaban + SVG + Glossary)** | NEW |
 | **Deep Security Coverage Matrix** | Tidak tersedia | **`15` Domain (`ASSESSED` / `PARTIAL` / `CANNOT_ASSESS`)** | NEW |
 | **Sistem Laporan 3-Tingkat (A / B / C)** | Dual (Executive + Technical) | **`3-Report (Business Owner + Technical + Internal AI)`** | NEW |
-| **Independent QA Review Gate (10 Checks)** | Tidak ada | **`FAIL` (`10/10` pemeriksaan otomatis)** | FAIL |
+| **Independent QA Review Gate (10 Checks)** | Tidak ada | **`PASS` (`10/10` pemeriksaan otomatis)** | PASS |
 | **Tool Failure vs 0-Result Separation** | `crt.sh` gagal dicetak `0 subdomain` | **Status eksplisit `OK` / `SKIPPED` / `FAILED` + `None` count** | FIXED |
 | **STRIDE Scenarios / Risk Correlations** | `6` / `4` | **`5` / `5`** | PASS |
 | **Patch Validation (`OPEN` → `VERIFIED`)** | `9` terverifikasi | **`9` perbaikan terverifikasi otomatis** | PASS |
-| **End-to-End Latency** | `348.72 ms` | **`1268.75 ms`** | PASS |
-| **Peak Python Traced Memory** | `2.65 MB` | **`4.48 MB`** | PASS |
+| **End-to-End Latency** | `348.72 ms` | **`2000.94 ms`** | PASS |
+| **Peak Python Traced Memory** | `2.65 MB` | **`4.47 MB`** | PASS |
 | **LLM Tokens / API Cost (Tier 0)** | `0` / `$0.00` | **`0` / `$0.00`** | PASS |
 | **Guardrail Blocks Verified / False Allows** | `4 / 4` (`0` false allow) | **`4 / 4` (`0` false allow)** | PASS |
-| **Audit Log SHA-256 Chain** | `VALID` | **`VALID` (`132` entri)** | PASS |
+| **Audit Log SHA-256 Chain** | `VALID` | **`VALID` (`149` entri)** | PASS |
 | **Repeat Error Rate (Anti-Repeat Learning)** | `0.00%` | **`0.00%`** | TRACKED |
 
 ---

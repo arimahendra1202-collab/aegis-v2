@@ -18,9 +18,9 @@ SECRET_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     ("PRIVATE_KEY", re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----")),
     ("AWS_ACCESS_KEY", re.compile(r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b")),
     ("GITHUB_TOKEN", re.compile(r"\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9_]{20,}\b")),
-    ("BEARER_TOKEN", re.compile(r"(?i)\b(Bearer\s+)[A-Za-z0-9\-._~+/]+=*")),
-    ("GENERIC_SECRET_KV", re.compile(r"(?i)\b((?:api[_-]?key|secret|token|password|passwd)\s*[:=]\s*['\"]?)([^\s'\",;]{6,})(['\"]?)")),
-    ("COOKIE_VALUE", re.compile(r"(?i)\b((?:session|sessionid|sid|auth_token|jwt)\s*=\s*)([^;\s]{6,})")),
+    ("BEARER_TOKEN", re.compile(r"(?i)\b(Bearer\s+)(?!\[REDACTED:)(?!<)[A-Za-z0-9\-._~+/]+=*")),
+    ("GENERIC_SECRET_KV", re.compile(r"(?i)\b((?:api[_-]?key|secret|token|password|passwd)\s*[:=]\s*['\"]?)(?!\[REDACTED:)(?!<)([^\s'\",;]{6,})(['\"]?)")),
+    ("COOKIE_VALUE", re.compile(r"(?i)\b((?:session|sessionid|sid|auth_token|jwt)\s*=\s*)(?!\[REDACTED:)(?!<)([^;\s]{6,})")),
 ]
 
 PROMPT_INJECTION_PATTERNS: list[tuple[str, re.Pattern[str]]] = [

@@ -227,11 +227,11 @@ class ReportQualityAssuranceGate:
                     )
                 )
 
-        # QA-08: Secret Redaction Gate across all rendered outputs
+        # QA-08: Secret Redaction Gate across all rendered outputs (full length scan)
         for label, text in (("technical_md", technical_md), ("business_md", business_md), ("report_json", report_json)):
             if not text:
                 continue
-            san = self.sanitizer.sanitize(text)
+            san = self.sanitizer.sanitize(text, max_length=len(text) + 1)
             if san.secrets_redacted > 0:
                 issues.append(
                     QaIssue(
