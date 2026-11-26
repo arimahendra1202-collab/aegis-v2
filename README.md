@@ -56,26 +56,36 @@ uv run aegis watch
 # 4. Periksa keamanan sebuah file SKILL.md sebelum diadopsi
 uv run aegis inspect-skill skills/passive-web-audit/SKILL.md
 
-# 5. Jalankan audit lokal defensif (Built-in SAST + Bandit + Gitleaks + Syft SBOM + OSV)
-uv run aegis audit-local src --engagement-id self-audit --external
+# 5. Jalankan audit lokal defensif (Built-in SAST + OpenAPI + Bandit + Gitleaks + Syft + PDF)
+uv run aegis audit-local src --engagement-id self-audit --external --pdf
 
-# 6. Jalankan server FastMCP (Skills over MCP & Defensive Tools)
+# 6. Alur Engagement Klien Terotorisasi (Phase 10: RoE Contract -> Pre-Flight Gate -> Isolated Audit + PDF -> Retention Purge)
+uv run aegis contract-init data/client_roe.yaml --engagement-id client-01 --client "PT Contoh" --authorized-by "CISO" --local-root src
+uv run aegis contract-validate data/client_roe.yaml
+uv run aegis audit-contract data/client_roe.yaml --source src --pdf
+uv run aegis client-list
+uv run aegis client-purge --expired
+
+# 7. Enrich CVE secara live via CISA KEV + FIRST EPSS (di-cache di SQLite)
+uv run aegis cve-intel CVE-2021-44228
+
+# 8. Jalankan server FastMCP (Skills over MCP & Defensive Tools)
 uv run aegis mcp-serve --show-config
 uv run aegis mcp-serve
 
-# 7. Jalankan benchmark aman pada fixture sandbox lokal 127.0.0.1 (auto-teardown)
+# 9. Jalankan benchmark 3-permukaan (HTTP + SAST + OpenAPI 3.0) di sandbox lokal 127.0.0.1
 uv run aegis benchmark
 
-# 8. Kalibrasi Phase 7 OWASP Juice Shop (on-demand Docker, terikat 127.0.0.1:3000)
+# 10. Kalibrasi Phase 7 OWASP Juice Shop (on-demand Docker, terikat 127.0.0.1:3000)
 # docker compose -f docker-compose.sandbox.yml up -d
 # uv run aegis sandbox-audit http://127.0.0.1:3000/
 # docker compose -f docker-compose.sandbox.yml down
 
-# 9. Interaksi natural language operator (satu-kali & sesi interaktif REPL)
+# 11. Interaksi natural language operator (satu-kali & sesi interaktif REPL)
 uv run aegis ask "Tampilkan status registry dan cek kesiapan 16 agent"
 uv run aegis chat
 
-# 10. Jalankan seluruh automated test suite & linter
+# 12. Jalankan seluruh automated test suite & linter
 uv run pytest -v
 uv run ruff check src tests
 ```

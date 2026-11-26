@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "aegis-v2"
-version = "0.2.0"
+version = "0.3.0"
 description = "AEGIS V2 — Autonomous Self-Improving Multi-Agent Defensive Security Intelligence System"
 readme = "README.md"
 requires-python = ">=3.11,<3.14"

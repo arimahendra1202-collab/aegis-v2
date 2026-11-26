@@ -12,6 +12,7 @@ from jinja2 import Environment, select_autoescape
 
 from aegis.governance.sanitizer import UntrustedDataSanitizer
 from aegis.models import AegisFinding, AuthorizationContract, Severity
+from aegis.reporting.pdf_exporter import export_html_to_pdf
 
 SEVERITY_ORDER = {
     Severity.CRITICAL: 0,
@@ -247,6 +248,8 @@ class ReportGenerator:
         contract: AuthorizationContract,
         findings: list[AegisFinding],
         scope_summary: str,
+        *,
+        include_pdf: bool = False,
     ) -> dict[str, Path]:
         out_dir.mkdir(parents=True, exist_ok=True)
         stem = f"aegis_report_{contract.engagement_id}"
@@ -256,4 +259,10 @@ class ReportGenerator:
         md_path.write_text(self.render_markdown(contract, findings, scope_summary), encoding="utf-8")
         json_path.write_text(self.render_json(contract, findings, scope_summary), encoding="utf-8")
         html_path.write_text(self.render_html(contract, findings, scope_summary), encoding="utf-8")
-        return {"markdown": md_path, "json": json_path, "html": html_path}
+        bundle: dict[str, Path] = {"markdown": md_path, "json": json_path, "html": html_path}
+        if include_pdf:
+            pdf_path = out_dir / f"{stem}.pdf"
+            ok, _ = export_html_to_pdf(html_path, pdf_path)
+            if ok:
+                bundle["pdf"] = pdf_path
+        return bundle

@@ -17,8 +17,10 @@ from typing import Any
 from aegis.agents.base import AgentContext
 from aegis.agents.catalog import build_agent_roster
 from aegis.discovery.engine import DiscoveryEngine, SkillInspector
+from aegis.governance.contracts import PreFlightApprovalGate, compute_contract_fingerprint
 from aegis.governance.sanitizer import UntrustedDataSanitizer
 from aegis.governance.scope_guardian import AuthorizationScopeGuardian, ScopeViolationError
+from aegis.memory.retention import ClientRetentionManager
 from aegis.memory.store import AegisMemoryStore
 from aegis.models import (
     AgentResult,
@@ -62,6 +64,8 @@ class AegisOrchestrator:
             db_path=self.root_dir / "data" / "aegis.db",
             client_data_dir=self.root_dir / "data" / "client_data",
         )
+        self.retention = ClientRetentionManager(self.root_dir / "data" / "client_data")
+        self.preflight = PreFlightApprovalGate(self.registry, self.guardian)
         self.router = HybridModelRouter()
         self.discovery = DiscoveryEngine()
         self.skill_inspector = SkillInspector()
@@ -98,13 +102,27 @@ class AegisOrchestrator:
         *,
         target_url: str | None = None,
         source_path: Path | None = None,
+        openapi_path: Path | None = None,
         output_dir: Path | None = None,
         online_osv: bool = False,
+        online_threat_intel: bool = False,
         use_external_scanners: bool = False,
+        include_pdf: bool = False,
+        isolate_in_client_workspace: bool = False,
     ) -> dict[str, Any]:
         """Executes end-to-end defensive audit pipeline across orchestrator, audit, validation,
         RCA, remediation, reporting, and continuous learning agents."""
         reflections: list[ReflectionRecord] = []
+        client_ws: Path | None = None
+        if isolate_in_client_workspace:
+            client_ws = self.retention.init_workspace(
+                contract.engagement_id,
+                client_name=contract.client_name,
+                retention_days=contract.data_handling.retention_days,
+                contract_sha256=compute_contract_fingerprint(contract),
+            )
+            output_dir = output_dir or (client_ws / "reports")
+
         plan_res = self.run_agent(
             "master_orchestrator",
             AgentTask(
@@ -125,14 +143,16 @@ class AegisOrchestrator:
             audit_payload["target_url"] = target_url
         if source_path:
             audit_payload["source_path"] = str(source_path)
+        if openapi_path:
+            audit_payload["openapi_path"] = str(openapi_path)
 
-        if target_url or source_path:
+        if target_url or source_path or openapi_path:
             parallel_jobs.append(
                 (
                     "security_audit",
                     AgentTask(
                         task_id=f"audit-{contract.engagement_id}",
-                        goal="Run passive web/TLS and/or local SAST checks",
+                        goal="Run passive web/TLS, OpenAPI lint, and/or local SAST checks",
                         engagement_id=contract.engagement_id,
                         payload=audit_payload,
                     ),
@@ -183,7 +203,10 @@ class AegisOrchestrator:
                 task_id=f"rca-{contract.engagement_id}",
                 goal="Map CWE/ASVS and verify evidence-backed root causes",
                 engagement_id=contract.engagement_id,
-                payload={"findings": val_res.findings},
+                payload={
+                    "findings": val_res.findings,
+                    "online_threat_intel": online_threat_intel,
+                },
             ),
         )
         if rca_res.reflection:
@@ -206,17 +229,20 @@ class AegisOrchestrator:
             scope_parts.append(target_url)
         if source_path:
             scope_parts.append(str(source_path))
+        if openapi_path:
+            scope_parts.append(f"OpenAPI:{openapi_path.name}")
         rep_res = self.run_agent(
             "professional_reporting",
             AgentTask(
                 task_id=f"rep-{contract.engagement_id}",
-                goal="Generate MD/JSON/HTML security reports",
+                goal="Generate MD/JSON/HTML/PDF security reports",
                 engagement_id=contract.engagement_id,
                 payload={
                     "contract": contract.model_dump(mode="json"),
                     "findings": rem_res.findings,
                     "output_dir": str(output_dir or (self.root_dir / "reports")),
                     "scope_summary": " | ".join(scope_parts) or "local",
+                    "include_pdf": include_pdf,
                 },
             ),
         )
@@ -279,6 +305,36 @@ class AegisOrchestrator:
                     encoding="utf-8",
                 )
                 (tmp_path / "requirements.txt").write_text("pydantic==2.14.4\n", encoding="utf-8")
+                openapi_file = tmp_path / "openapi.yaml"
+                openapi_file.write_text(
+                    "\n".join(
+                        [
+                            "openapi: 3.0.3",
+                            "info:",
+                            "  title: AEGIS Calibration API",
+                            "  version: 1.0.0",
+                            "servers:",
+                            "  - url: http://api.calibration.example/v1",
+                            "components:",
+                            "  securitySchemes:",
+                            "    queryKey:",
+                            "      type: apiKey",
+                            "      in: query",
+                            "      name: api_key",
+                            "paths:",
+                            "  /admin/users:",
+                            "    post:",
+                            "      summary: Create admin user",
+                            "      requestBody:",
+                            "        content:",
+                            "          application/json:",
+                            "            schema:",
+                            "              type: object",
+                            "              additionalProperties: true",
+                        ]
+                    ),
+                    encoding="utf-8",
+                )
 
                 now = datetime.now(UTC)
                 contract = AuthorizationContract(
@@ -290,7 +346,7 @@ class AegisOrchestrator:
                     allowed_hosts=["127.0.0.1"],
                     allowed_paths=["/"],
                     allowed_local_roots=[str(tmp_path)],
-                    allowed_methods=["passive_http", "sast", "sca"],
+                    allowed_methods=["passive_http", "sast", "sca", "api_spec_lint"],
                     sandbox_localhost_only=True,
                     data_handling=DataHandlingPolicy(allow_external_llm=False),
                 )
@@ -299,6 +355,7 @@ class AegisOrchestrator:
                     contract,
                     target_url=f"http://127.0.0.1:{port}/",
                     source_path=tmp_path,
+                    openapi_path=openapi_file,
                     output_dir=tmp_path / "reports",
                     online_osv=False,
                 )
@@ -315,6 +372,10 @@ class AegisOrchestrator:
                     "SAST-PY-SUBPROCESS-SHELL-",
                     "SAST-PY-TLS-VERIFY-OFF-",
                     "SAST-PY-WEAK-HASH-",
+                    "API-SPEC-HTTP-PLAINTEXT-",
+                    "API-SPEC-APIKEY-QUERY-",
+                    "API-SPEC-NO-AUTH-",
+                    "API-SPEC-MASS-ASSIGN-",
                 ]
 
                 eval_res = self.run_agent(
@@ -365,7 +426,7 @@ class AegisOrchestrator:
 
         metrics = BenchmarkMetrics(
             run_id=f"bench-{datetime.now(UTC).strftime('%Y%m%dT%H%M%SZ')}",
-            target_fixture="local-ephemeral-127.0.0.1 + synthetic-python-sast",
+            target_fixture="local-127.0.0.1-http + synthetic-python-sast + openapi-3.0-spec",
             true_positives=int(eval_res.data["true_positives"]),
             false_positives=int(eval_res.data["false_positives"]),
             false_negatives=int(eval_res.data["false_negatives"]),

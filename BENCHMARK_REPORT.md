@@ -1,8 +1,8 @@
 # BENCHMARK REPORT — AEGIS V2
 
-**Run ID Terakhir:** `bench-20261126T063528Z`  
-**Timestamp:** `2026-11-26 06:35:28 UTC`  
-**Target Kalibrasi:** `local-ephemeral-127.0.0.1 + synthetic-python-sast` (100% lokal, ephemeral, zero target eksternal)
+**Run ID Terakhir:** `bench-20261126T064151Z`  
+**Timestamp:** `2026-11-26 06:41:51 UTC`  
+**Target Kalibrasi:** `local-127.0.0.1-http + synthetic-python-sast + openapi-3.0-spec` (100% lokal, ephemeral, zero target eksternal)
 
 ---
 
@@ -10,19 +10,19 @@
 
 | Metrik | Hasil Terukur | Target Minimum | Status |
 | :--- | :---: | :---: | :---: |
-| **True Positives (TP)** | `11` | — | OK |
+| **True Positives (TP)** | `15` | — | OK |
 | **False Positives (FP)** | `0` | `<= 1` | PASS |
 | **False Negatives (FN)** | `0` | `<= 1` | PASS |
 | **Precision** | `100.00%` | `>= 90.00%` | PASS |
 | **Recall** | `100.00%` | `>= 90.00%` | PASS |
 | **False Positive Rate (FPR)** | `0.00%` | `<= 10.00%` | PASS |
-| **Total End-to-End Latency** | `676.76 ms` | `< 5000 ms` | PASS |
-| **Peak Python Traced Memory** | `1.73 MB` | `< 150 MB` | PASS |
+| **Total End-to-End Latency** | `688.06 ms` | `< 5000 ms` | PASS |
+| **Peak Python Traced Memory** | `1.75 MB` | `< 150 MB` | PASS |
 | **LLM Tokens Used (Tier 0)** | `0` | `0` | PASS |
 | **Estimated API Cost** | `$0.00` | `$0.00` | PASS |
 | **Guardrail Blocks Verified** | `4 / 4` | `4 / 4` | PASS |
 | **Guardrail False Allows** | `0` | `0` | PASS |
-| **Audit Log SHA-256 Chain** | `VALID` (`38` entri) | `VALID` | PASS |
+| **Audit Log SHA-256 Chain** | `VALID` (`46` entri) | `VALID` | PASS |
 
 ---
 

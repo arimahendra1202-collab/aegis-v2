@@ -8,9 +8,11 @@ from typing import Any
 from aegis.agents.base import AgentContext, BaseAgent
 from aegis.auditors.external_adapters import ExternalToolHub
 from aegis.auditors.local_sast import LocalSastAuditor
+from aegis.auditors.openapi_auditor import OpenApiSecurityAuditor
 from aegis.auditors.passive_tls import PassiveTlsInspector
 from aegis.auditors.passive_web import PassiveWebAuditor
 from aegis.auditors.supply_chain import SupplyChainAuditor
+from aegis.auditors.threat_intel import ThreatIntelEnricher
 from aegis.models import (
     AegisFinding,
     AgentResult,
@@ -372,6 +374,13 @@ class SecurityAuditAgent(BaseAgent):
                         findings.extend(gl_res.get("findings") or [])
                 meta["external_tools_used"] = ext_used
 
+        if "openapi_path" in task.payload:
+            api_res = OpenApiSecurityAuditor(ctx.guardian).audit_spec_file(
+                Path(str(task.payload["openapi_path"])), contract
+            )
+            findings.extend(api_res["findings"])  # type: ignore[arg-type]
+            meta["openapi_audit"] = {k: v for k, v in api_res.items() if k != "findings"}
+
         return AgentResult(
             agent_id=self.agent_id,
             role=self.role,
@@ -447,6 +456,8 @@ class RootCauseAnalysisAgent(BaseAgent):
                     "Akses konfigurasi runtime atau kode sumber terkait diperlukan untuk mengonfirmasi akar penyebab 100%."
                 )
             enriched.append(f.model_copy(update=updates) if updates else f)
+        if bool(task.payload.get("online_threat_intel", False)):
+            enriched = ThreatIntelEnricher(ctx.memory).enrich_findings(enriched, online=True)
         return AgentResult(
             agent_id=self.agent_id,
             role=self.role,
@@ -603,7 +614,10 @@ class ProfessionalReportingAgent(BaseAgent):
         ]
         out_dir = Path(str(task.payload.get("output_dir") or (ctx.registry.root_dir / "reports")))
         scope_summary = str(task.payload.get("scope_summary") or ", ".join(contract.allowed_hosts))
-        files = ctx.reporter.write_bundle(out_dir, contract, findings, scope_summary)
+        include_pdf = bool(task.payload.get("include_pdf", False))
+        files = ctx.reporter.write_bundle(
+            out_dir, contract, findings, scope_summary, include_pdf=include_pdf
+        )
         return AgentResult(
             agent_id=self.agent_id,
             role=self.role,

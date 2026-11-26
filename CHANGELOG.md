@@ -2,6 +2,16 @@
 
 Format mengacu pada [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) dan [Semantic Versioning](https://semver.org/).
 
+## [0.3.0-alpha] — 2026-11-26
+
+### Added
+- **Phase 10 RoE Contract Workflow & Pre-Flight Approval Gate (`src/aegis/governance/contracts.py`):** Pembuatan & validasi file kontrak `AuthorizationContract` YAML/JSON dengan SHA-256 fingerprint serta 6 pemeriksaan pra-engagement wajib (`aegis contract-init`, `aegis contract-validate`, `aegis audit-contract`, + MCP tool `aegis_preflight_contract`).
+- **Client Data Retention & Purge SLA (`src/aegis/memory/retention.py`):** Manajemen workspace klien terisolasi per engagement (`data/client_data/<engagement_id>/`) lengkap dengan pelacakan masa retensi dan pembersihan otomatis (`aegis client-list`, `aegis client-purge`).
+- **Native Zero-Bloat PDF Report Exporter (`src/aegis/reporting/pdf_exporter.py`):** Ekspor laporan profesional `.pdf` menggunakan Chrome/Edge headless yang sudah terpasang di host Windows 11 — melengkapi dukungan penuh **Markdown, JSON, HTML, dan PDF**.
+- **Passive OpenAPI 3.x / Swagger 2.0 Security Auditor (`src/aegis/auditors/openapi_auditor.py`):** Deteksi statis OWASP API Security Top 10 / ASVS 5.0 (HTTP plaintext `CWE-319`, API key di query `CWE-598`, endpoint mutasi tanpa auth `CWE-306`, mass assignment `CWE-915`).
+- **CISA KEV + FIRST EPSS Threat Intelligence Enricher (`src/aegis/auditors/threat_intel.py`):** Prioritisasi risiko CVE komposit (`P0_IMMEDIATE_KEV` → `P3_STANDARD`) dengan cache SQLite semantic memory (`aegis cve-intel`, + MCP tool `aegis_cve_intel`).
+- **Upgraded 3-Surface Benchmark (`src/aegis/orchestration/engine.py`):** Kalibrasi otomatis 15 temuan *ground truth* mencakup Passive Web + Local SAST/Secrets + OpenAPI 3.0 Spec + 4 blokir guardrail.
+
 ## [0.2.0-alpha] — 2026-11-26
 
 ### Added

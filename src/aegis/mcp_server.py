@@ -10,7 +10,9 @@ from typing import Any
 from fastmcp import FastMCP
 
 from aegis.auditors.external_adapters import ExternalToolHub
+from aegis.auditors.threat_intel import ThreatIntelEnricher
 from aegis.discovery.engine import evaluate_license
+from aegis.governance.contracts import load_contract_file
 from aegis.models import AgentTask, AuthorizationContract, DataHandlingPolicy
 from aegis.orchestration.engine import AegisOrchestrator
 
@@ -88,6 +90,34 @@ def create_mcp_server(root_dir: Path | None = None) -> FastMCP:
         """Mencari pengetahuan terverifikasi di 5-layer SQLite memory (FTS5 + sqlite-vec hybrid)."""
         orch = _orch()
         return orch.memory.search(query, layer=layer, mode=mode, limit=limit)
+
+    @mcp.tool()
+    def aegis_cve_intel(cve_id: str, online: bool = True) -> dict[str, Any]:
+        """Memperkaya CVE menggunakan CISA KEV + FIRST EPSS dengan cache memori SQLite."""
+        orch = _orch()
+        prof = ThreatIntelEnricher(orch.memory).enrich_cve(cve_id, online=online)
+        return prof.__dict__
+
+    @mcp.tool()
+    def aegis_preflight_contract(contract_path: str) -> dict[str, Any]:
+        """Menjalankan Pre-Flight Approval Gate (6 pemeriksaan keamanan) atas file AuthorizationContract."""
+        orch = _orch()
+        contract, _ = load_contract_file(Path(contract_path))
+        rep = orch.preflight.evaluate(
+            contract,
+            requested_capabilities=[
+                "cap.gov.scope_guardian",
+                "cap.audit.passive_http_headers",
+                "cap.audit.local_sast_secrets",
+                "cap.audit.openapi_spec_lint",
+            ],
+        )
+        return {
+            "engagement_id": rep.engagement_id,
+            "contract_sha256": rep.contract_sha256,
+            "ready_for_execution": rep.ready_for_execution,
+            "checks": [c.__dict__ for c in rep.checks],
+        }
 
     @mcp.tool()
     def aegis_audit_local_authorized(

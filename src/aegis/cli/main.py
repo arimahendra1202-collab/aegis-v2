@@ -15,7 +15,9 @@ from rich.table import Table
 
 from aegis import __version__
 from aegis.auditors.external_adapters import ExternalToolHub
+from aegis.auditors.threat_intel import ThreatIntelEnricher
 from aegis.discovery.watch import TechnologyWatchEngine
+from aegis.governance.contracts import create_contract_template, load_contract_file
 from aegis.mcp_server import run_mcp_stdio
 from aegis.models import AgentTask, AuthorizationContract, DataHandlingPolicy
 from aegis.orchestration.engine import AegisOrchestrator
@@ -173,13 +175,18 @@ def audit_local(
     engagement_id: Annotated[str, typer.Option("--engagement-id")] = "local-review",
     client_name: Annotated[str, typer.Option("--client")] = "Internal Authorized Project",
     authorized_by: Annotated[str, typer.Option("--authorized-by")] = "Local Operator",
+    openapi: Annotated[Path | None, typer.Option("--openapi", help="Opsional file OpenAPI/Swagger YAML/JSON.")] = None,
     online_osv: Annotated[bool, typer.Option("--online-osv", help="Aktifkan query OSV.dev/OSV-Scanner live.")] = False,
     external: Annotated[bool, typer.Option("--external/--no-external", help="Aktifkan Bandit, Gitleaks, Syft.")] = True,
+    pdf: Annotated[bool, typer.Option("--pdf", help="Ekspor laporan PDF via Chrome/Edge headless lokal.")] = False,
     output_dir: Annotated[Path, typer.Option("--output-dir", "-o")] = Path("reports"),
 ) -> None:
-    """Jalankan audit defensif lokal (SAST + Bandit + Gitleaks + Syft SBOM + OSV) pada direktori terotorisasi."""
+    """Jalankan audit defensif lokal (SAST + OpenAPI + Bandit + Gitleaks + Syft SBOM + PDF) pada direktori terotorisasi."""
     orch = AegisOrchestrator()
     now = datetime.now(UTC)
+    allowed_roots = [str(source_path.resolve())]
+    if openapi:
+        allowed_roots.append(str(openapi.resolve().parent))
     contract = AuthorizationContract(
         engagement_id=engagement_id,
         client_name=client_name,
@@ -187,16 +194,18 @@ def audit_local(
         valid_from=now - timedelta(minutes=1),
         valid_until=now + timedelta(hours=2),
         allowed_hosts=[],
-        allowed_local_roots=[str(source_path.resolve())],
-        allowed_methods=["sast", "sca", "secret_scan"],
+        allowed_local_roots=allowed_roots,
+        allowed_methods=["sast", "sca", "secret_scan", "api_spec_lint"],
         data_handling=DataHandlingPolicy(allow_external_llm=False),
     )
     out = orch.run_audit_pipeline(
         contract,
         source_path=source_path.resolve(),
+        openapi_path=openapi.resolve() if openapi else None,
         output_dir=output_dir,
         online_osv=online_osv,
         use_external_scanners=external,
+        include_pdf=pdf,
     )
     console.print(
         Panel.fit(
@@ -207,6 +216,165 @@ def audit_local(
             title="AEGIS V2 Local Audit Selesai",
         )
     )
+
+
+@app.command("contract-init")
+def contract_init(
+    output_path: Annotated[Path, typer.Argument(help="Path output file kontrak (.yaml / .json).")],
+    engagement_id: Annotated[str, typer.Option("--engagement-id")] = "eng-client-001",
+    client_name: Annotated[str, typer.Option("--client")] = "PT Klien Terotorisasi",
+    authorized_by: Annotated[str, typer.Option("--authorized-by")] = "CISO / Pemilik Sistem",
+    host: Annotated[list[str] | None, typer.Option("--host", help="Host allowlist eksplisit (tanpa wildcard).")] = None,
+    local_root: Annotated[list[str] | None, typer.Option("--local-root", help="Direktori lokal terotorisasi.")] = None,
+    hours: Annotated[int, typer.Option("--hours", help="Durasi kontrak dalam jam.")] = 24,
+    sandbox_localhost: Annotated[bool, typer.Option("--sandbox-localhost", help="Izinkan loopback 127.0.0.1/localhost.")] = False,
+) -> None:
+    """Buat templat file AuthorizationContract (RoE) bertanda-tangan SHA-256 untuk Phase 10."""
+    contract, sha = create_contract_template(
+        output_path,
+        engagement_id=engagement_id,
+        client_name=client_name,
+        authorized_by=authorized_by,
+        allowed_hosts=host or [],
+        allowed_local_roots=local_root or [],
+        duration_hours=hours,
+        sandbox_localhost_only=sandbox_localhost,
+    )
+    console.print(
+        Panel.fit(
+            f"File Kontrak : [bold]{output_path}[/bold]\n"
+            f"Engagement   : {contract.engagement_id}\n"
+            f"SHA-256      : [cyan]{sha}[/cyan]",
+            title="AuthorizationContract Dibuat",
+        )
+    )
+
+
+@app.command("contract-validate")
+def contract_validate(
+    contract_path: Annotated[Path, typer.Argument(exists=True, help="File AuthorizationContract YAML/JSON.")],
+) -> None:
+    """Jalankan Pre-Flight Approval Gate (6 pemeriksaan keamanan wajib) sebelum eksekusi klien."""
+    orch = AegisOrchestrator()
+    contract, _ = load_contract_file(contract_path)
+    rep = orch.preflight.evaluate(
+        contract,
+        requested_capabilities=[
+            "cap.gov.scope_guardian",
+            "cap.audit.passive_http_headers",
+            "cap.audit.passive_tls_inspect",
+            "cap.audit.local_sast_secrets",
+            "cap.audit.openapi_spec_lint",
+        ],
+    )
+    tbl = Table(title=f"Pre-Flight Approval Gate — {rep.engagement_id}")
+    tbl.add_column("Check ID", style="cyan")
+    tbl.add_column("Status")
+    tbl.add_column("Detail")
+    for chk in rep.checks:
+        tbl.add_row(chk.check_id, "[green]PASS[/green]" if chk.passed else "[red]FAIL[/red]", chk.detail)
+    console.print(tbl)
+    console.print(f"Contract SHA-256: [dim]{rep.contract_sha256}[/dim]")
+    if not rep.ready_for_execution:
+        raise typer.Exit(code=1)
+
+
+@app.command("audit-contract")
+def audit_contract(
+    contract_path: Annotated[Path, typer.Argument(exists=True, help="File AuthorizationContract YAML/JSON.")],
+    target_url: Annotated[str | None, typer.Option("--url", help="URL target terotorisasi (opsional).")] = None,
+    source_path: Annotated[Path | None, typer.Option("--source", help="Direktori kode lokal terotorisasi (opsional).")] = None,
+    openapi: Annotated[Path | None, typer.Option("--openapi", help="File OpenAPI/Swagger YAML/JSON (opsional).")] = None,
+    external: Annotated[bool, typer.Option("--external/--no-external")] = True,
+    pdf: Annotated[bool, typer.Option("--pdf/--no-pdf", help="Ekspor laporan PDF profesional.")] = True,
+) -> None:
+    """Jalankan engagement audit penuh terisolasi berbasis file AuthorizationContract (Phase 10)."""
+    orch = AegisOrchestrator()
+    contract, _ = load_contract_file(contract_path)
+    req_caps = ["cap.gov.scope_guardian"]
+    if target_url:
+        req_caps.append("cap.audit.passive_http_headers")
+    if source_path:
+        req_caps.extend(["cap.audit.local_sast_secrets", "cap.audit.supply_chain_sca"])
+    if openapi:
+        req_caps.append("cap.audit.openapi_spec_lint")
+
+    rep = orch.preflight.evaluate(contract, requested_capabilities=req_caps)
+    if not rep.ready_for_execution:
+        console.print("[red]Pre-Flight Approval Gate GAGAL. Eksekusi dibatalkan.[/red]")
+        for chk in rep.checks:
+            if not chk.passed:
+                console.print(f"  - [red]{chk.check_id}[/red]: {chk.detail}")
+        raise typer.Exit(code=1)
+
+    out = orch.run_audit_pipeline(
+        contract,
+        target_url=target_url,
+        source_path=source_path.resolve() if source_path else None,
+        openapi_path=openapi.resolve() if openapi else None,
+        use_external_scanners=external,
+        include_pdf=pdf,
+        isolate_in_client_workspace=True,
+    )
+    console.print(
+        Panel.fit(
+            f"Engagement     : [bold]{out['engagement_id']}[/bold]\n"
+            f"Contract SHA256: [dim]{rep.contract_sha256[:24]}...[/dim]\n"
+            f"Temuan Unik    : [bold]{len(out['findings'])}[/bold]\n"
+            f"Laporan Terisolasi:\n{json.dumps(out['report_files'], indent=2)}",
+            title="AEGIS V2 Authorized Client Engagement Selesai",
+        )
+    )
+
+
+@app.command("cve-intel")
+def cve_intel(
+    cve_id: Annotated[str, typer.Argument(help="CVE ID (mis. CVE-2021-44228).")],
+    offline: Annotated[bool, typer.Option("--offline", help="Jangan panggil API publik.")] = False,
+) -> None:
+    """Periksa prioritas risiko CVE secara live via CISA KEV + FIRST EPSS (di-cache di SQLite)."""
+    orch = AegisOrchestrator()
+    prof = ThreatIntelEnricher(orch.memory).enrich_cve(cve_id, online=not offline)
+    console.print(Panel.fit(json.dumps(prof.__dict__, indent=2, ensure_ascii=False), title=f"Threat Intel — {prof.cve_id}"))
+
+
+@app.command("client-list")
+def client_list() -> None:
+    """Daftar workspace data klien terisolasi beserta status retensi SLA."""
+    orch = AegisOrchestrator()
+    workspaces = orch.retention.list_workspaces()
+    tbl = Table(title=f"Isolated Client Workspaces ({len(workspaces)})")
+    tbl.add_column("Engagement ID", style="bold")
+    tbl.add_column("Klien")
+    tbl.add_column("Retensi")
+    tbl.add_column("Status")
+    tbl.add_column("Berkas / Ukuran")
+    for ws in workspaces:
+        tbl.add_row(
+            ws.engagement_id,
+            ws.client_name,
+            f"{ws.retention_days} hari",
+            "[red]EXPIRED[/red]" if ws.expired else "[green]ACTIVE[/green]",
+            f"{ws.file_count} file ({ws.total_bytes} B)",
+        )
+    console.print(tbl)
+
+
+@app.command("client-purge")
+def client_purge(
+    engagement_id: Annotated[str | None, typer.Option("--engagement-id", help="Hapus workspace klien tertentu.")] = None,
+    expired_only: Annotated[bool, typer.Option("--expired", help="Hapus seluruh workspace yang melewati retention_days.")] = False,
+) -> None:
+    """Hapus data rahasia klien sesuai kebijakan retensi data (Phase 10)."""
+    orch = AegisOrchestrator()
+    if engagement_id:
+        ok = orch.retention.purge_workspace(engagement_id)
+        console.print(f"[green]Workspace '{engagement_id}' dihapus.[/green]" if ok else f"[yellow]Workspace '{engagement_id}' tidak ditemukan.[/yellow]")
+    elif expired_only:
+        purged = orch.retention.purge_expired()
+        console.print(f"[green]Workspace kadaluwarsa dihapus ({len(purged)}):[/green] {purged}")
+    else:
+        console.print("[yellow]Tentukan --engagement-id <id> atau --expired.[/yellow]")
 
 
 @app.command("sandbox-audit")
