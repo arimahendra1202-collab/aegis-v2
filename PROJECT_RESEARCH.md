@@ -114,3 +114,18 @@ Berdasarkan hasil riset di atas, berikut klasifikasi tegas untuk mencegah pembua
 3. **Dynamic Capability / Skill / Tool Registry Engine (`src/aegis/registry/`):** Manajemen lifecycle (`DISCOVERED` → `ACTIVE` / `QUARANTINED`) yang mengikat eksekusi agent dengan status persetujuan.
 4. **AEGIS 16-Agent Typed Orchestration & Continuous Learning Loop (`src/aegis/agents/`, `src/aegis/orchestration/`, `src/aegis/memory/`):** Kontrak 16 peran agent dengan 5 lapisan memori SQLite yang memisahkan pengetahuan umum dan data klien, plus loop evaluasi & refleksi terukur.
 5. **Built-in Passive Audit Core (Zero-Copyleft Fallback):** Pemeriksa pasif HTTP security headers, cookie hygiene, TLS certificate (via Python stdlib `ssl`), serta static source/secret hygiene offline agar AEGIS tetap berfungsi 100% deterministik bahkan tanpa binary eksternal atau koneksi internet.
+
+---
+
+## 4. Riset Ekosistem 2025–2026 untuk AEGIS V7 (Memory Architecture, Memory Poisoning Defense & Evaluation Harnesses)
+
+Verifikasi langsung terhadap PyPI API (`DiscoveryEngine`) dan literatur keamanan agentic AI terbaru (2025–2026) dilakukan sebelum membangun komponen V7:
+
+| Kandidat / Literatur | Versi / Referensi | Lisensi SPDX | Kebutuhan Resource / Dependensi | Keputusan V7 | Alasan Rekayasa Berbasis Bukti |
+|---|---|---|---|---|---|
+| **`mem0ai`** | `v2.2.1` (PyPI live) | `Apache-2.0` | Membutuhkan external vector DB (Qdrant/Chroma) + LLM API eksternal untuk ekstraksi memori | **ADAPT PATTERN (Jangan Install)** | Pola pemisahan memori jangka panjang + riwayat versi diadaptasi ke SQLite WAL + `sqlite-vec` lokal (<5 MB RAM, 0 daemon, 0 kebocoran data klien ke LLM API). |
+| **`letta`** (ex-MemGPT) | `v0.34.12` (PyPI live) | `Apache-2.0` | Daemon server stateful + PostgreSQL/LLM stack berat | **ADAPT PATTERN (Jangan Install)** | Pola hierarki memori multi-lapis diadaptasi menjadi 8 lapisan kognitif deterministik di SQLite lokal agar tetap ringan di laptop 15,4 GB RAM / Windows 11. |
+| **`deepeval`** | `v4.3.6` (PyPI live) | `Apache-2.0` | Bergantung pada LLM-as-a-Judge API (biaya token & non-deterministik) | **ADAPT PATTERN (Jangan Install)** | Konsep metrik hallucination/faithfulness & evidence grounding diadaptasi secara deterministik pada `MultiAgentConsensusEngine` & `V7IndependentBenchmarkLab` (0 token). |
+| **`inspect-ai`** (UK AISI) | `v0.3.292` (PyPI live) | `MIT` | Harness evaluasi LLM penuh | **ADAPT PATTERN (Jangan Install)** | Metodologi pemisahan *held-out evaluation set*, skor objektif, dan reproduksibilitas lintas sesi diadaptasi langsung ke `src/aegis/benchmark/v7_lab.py`. |
+| **OWASP ASI06 & MemSentry / MINJA / MemoryDojo** | 2025–2026 Agentic Security Research | Standar / Literatur Terbuka | N/A (Arsitektur Kontrol Keamanan) | **IMPLEMENTASI PENUH (`integrity.py`)** | Memori persisten rentan terhadap *memory poisoning* (injeksi arahan berbahaya via konten web/dokumen). Diimplementasikan write-gatekeeper deterministik (`ACCEPT` / `REVIEW_DOWNGRADED` / `QUARANTINED`), stripping PII/secret, deteksi kontradiksi, kedaluwarsa (`SUPERSEDED`), dan point-in-time rollback via tabel `memory_history`. |
+

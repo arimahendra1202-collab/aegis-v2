@@ -201,11 +201,13 @@ class RepositoryAdaptationAgent(BaseAgent):
     def execute(self, ctx: AgentContext, task: AgentTask) -> AgentResult:
         name = str(task.payload.get("name", "external-tool"))
         lic = str(task.payload.get("license", "UNKNOWN"))
-        strategy = (
-            "CLI_SUBPROCESS_ISOLATED"
-            if any(k in lic.upper() for k in ("LGPL", "GPL", "MPL"))
-            else ("QUARANTINE_DO_NOT_INTEGRATE" if "AGPL" in lic.upper() else "PYTHON_ADAPTER_OR_MCP")
-        )
+        lic_up = lic.upper()
+        if "AGPL" in lic_up or "SSPL" in lic_up:
+            strategy = "QUARANTINE_DO_NOT_INTEGRATE"
+        elif any(k in lic_up for k in ("LGPL", "GPL", "MPL")):
+            strategy = "CLI_SUBPROCESS_ISOLATED"
+        else:
+            strategy = "PYTHON_ADAPTER_OR_MCP"
         spec = {
             "component": name,
             "license": lic,
@@ -558,8 +560,18 @@ class RemediationAgent(BaseAgent):
         raw_profile = task.payload.get("website_profile")
         profile = WebsiteProfile.model_validate(raw_profile) if raw_profile else None
 
-        # 1. Context-Aware Stack & Vendor Remediation (Firebase/Next.js/Nginx/Apache/Cloudflare/Actual SPF)
-        enriched = RemediationIntelligenceEngine().enrich(items, profile=profile)
+        # 1. Context-Aware Stack & Vendor Remediation + V7 Persistent Adaptive Strategy Recall
+        learned_strategies = ctx.memory.load_verified_strategies()
+        enriched = RemediationIntelligenceEngine().enrich(
+            items, profile=profile, learned_strategies=learned_strategies
+        )
+        applied_strategy_ids = sorted(
+            {
+                str(f.metadata["applied_strategy_id"])
+                for f in enriched
+                if f.metadata.get("applied_strategy_id")
+            }
+        )
         # 2. V5 Threat Scenario Intelligence & Paired 8-Question Defense Mapping
         enriched = ThreatScenarioDefenseEngine().enrich(enriched)
         # 3. V5 Plain-Indonesian Business Owner Explanation & Everyday Analogies
@@ -592,20 +604,28 @@ class RemediationAgent(BaseAgent):
                     "priority": sla,
                     "severity": f.severity.value,
                     "patch_status": f.patch_status.value,
+                    "applied_strategy_id": f.metadata.get("applied_strategy_id"),
                     "immediate_mitigation": f.remediation_layers.immediate_mitigation if f.remediation_layers else f.remediation,
                     "permanent_remediation": f.remediation,
                     "retest_plan": f.retest_plan,
                 }
             )
+        strat_note = (
+            f" (menerapkan {len(applied_strategy_ids)} strategi adaptif terverifikasi: {', '.join(applied_strategy_ids)})"
+            if applied_strategy_ids
+            else ""
+        )
         return AgentResult(
             agent_id=self.agent_id,
             role=self.role,
             task_id=task.task_id,
             success=True,
-            summary=f"5-Layer Remediation tersusun untuk {len(roadmap)} temuan.",
+            summary=f"5-Layer Remediation tersusun untuk {len(roadmap)} temuan{strat_note}.",
             data={
                 "remediation_roadmap": roadmap,
                 "patch_validations": [pv.model_dump(mode="json") for pv in patch_validations],
+                "loaded_strategies_count": len(learned_strategies),
+                "applied_strategy_ids": applied_strategy_ids,
             },
             findings=enriched,
         )

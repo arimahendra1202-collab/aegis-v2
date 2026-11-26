@@ -8,7 +8,22 @@ Replaces generic boilerplate with remediation tailored strictly to observed clie
 
 from __future__ import annotations
 
-from aegis.models import AegisFinding, RemediationGuidance, WebsiteProfile
+from aegis.models import AdaptiveStrategyRule, AegisFinding, RemediationGuidance, WebsiteProfile
+
+HEADER_DEFAULTS_BY_FINDING: dict[str, tuple[str, str]] = {
+    "WEB-HDR-CSP-MISSING": (
+        "Content-Security-Policy-Report-Only",
+        "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; connect-src 'self' https:; frame-ancestors 'none'; object-src 'none'; base-uri 'self';",
+    ),
+    "WEB-CSP-WEAK-DIRECTIVES": (
+        "Content-Security-Policy-Report-Only",
+        "default-src 'self'; script-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'self';",
+    ),
+    "WEB-HDR-CLICKJACKING": ("X-Frame-Options", "DENY"),
+    "WEB-HDR-XCTO-MISSING": ("X-Content-Type-Options", "nosniff"),
+    "WEB-HDR-REFERRER-MISSING": ("Referrer-Policy", "strict-origin-when-cross-origin"),
+    "WEB-HDR-HSTS-MISSING": ("Strict-Transport-Security", "max-age=31536000; includeSubDomains"),
+}
 
 
 def _detect_stack_context(profile: WebsiteProfile | None) -> tuple[str, set[str]]:
@@ -80,10 +95,14 @@ def _header_snippet_for_stack(tags: set[str], header_key: str, header_value: str
 
 
 class RemediationIntelligenceEngine:
-    """Builds specific, stack-matched 5-layer V5 remediation plans for every security finding."""
+    """Builds specific, stack-matched 5-layer V5/V7 remediation plans for every security finding,
+    dynamically applying verified persistent AdaptiveStrategyRules recalled from long-term `strategy` memory."""
 
     def enrich(
-        self, findings: list[AegisFinding], profile: WebsiteProfile | None = None
+        self,
+        findings: list[AegisFinding],
+        profile: WebsiteProfile | None = None,
+        learned_strategies: list[AdaptiveStrategyRule] | None = None,
     ) -> list[AegisFinding]:
         stack_label, tags = _detect_stack_context(profile)
         domain = profile.domain if profile else "<domain-klien>"
@@ -92,20 +111,110 @@ class RemediationIntelligenceEngine:
         )
         merged_spf = _merge_actual_spf_records(actual_spf_list)
         dns_panel = "Panel DNS Hostinger" if "hostinger_dns" in tags else "Panel DNS Domain Anda"
+        strategies = list(learned_strategies or [])
 
         out: list[AegisFinding] = []
         for f in findings:
             layers = self._build_for_finding(f, stack_label, tags, domain, merged_spf, dns_panel)
+            matched_rule = self._match_learned_strategy(f, profile, strategies)
+            new_meta = dict(f.metadata)
+            if matched_rule is not None:
+                layers = self._apply_learned_strategy(f, layers, matched_rule, domain)
+                new_meta["applied_strategy_id"] = matched_rule.strategy_id
+                new_meta["applied_strategy_rationale"] = matched_rule.rationale
             out.append(
                 f.model_copy(
                     update={
                         "remediation_layers": layers,
                         "remediation": layers.permanent_remediation,
                         "residual_risk": layers.residual_risk,
+                        "metadata": new_meta,
                     }
                 )
             )
         return out
+
+    @staticmethod
+    def _match_learned_strategy(
+        finding: AegisFinding,
+        profile: WebsiteProfile | None,
+        strategies: list[AdaptiveStrategyRule],
+    ) -> AdaptiveStrategyRule | None:
+        if not strategies:
+            return None
+        stack_blob = ""
+        headers_low: dict[str, str] = {}
+        email_sec: dict[str, object] = {}
+        dns_recs: dict[str, list[str]] = {}
+        if profile is not None:
+            stack_blob = " ".join(
+                [t.name.lower() for t in profile.tech_stack]
+                + [f"{k.lower()}:{v.lower()}" for k, v in profile.headers_observed.items()]
+            )
+            headers_low = {k.lower(): str(v).lower() for k, v in profile.headers_observed.items()}
+            email_sec = dict(profile.email_security or {})
+            dns_recs = dict(profile.dns_records or {})
+
+        for rule in strategies:
+            prefix = rule.trigger_finding_prefix.strip()
+            if prefix != "*" and not finding.finding_id.startswith(prefix):
+                continue
+
+            if rule.trigger_stack_tokens and not any(
+                tok.lower() in stack_blob for tok in rule.trigger_stack_tokens
+            ):
+                continue
+
+            if rule.condition_key:
+                ck = rule.condition_key.strip().lower()
+                cv = rule.condition_value.strip().lower()
+                cond_ok = False
+                if ck == "email_security.mx_count":
+                    mx_val = email_sec.get("mx_count")
+                    if mx_val is None and "MX" in dns_recs:
+                        mx_val = len(dns_recs.get("MX") or [])
+                    cond_ok = mx_val is not None and str(mx_val).lower() == cv
+                elif ck.startswith("email_security."):
+                    sub = ck.split(".", 1)[1]
+                    cond_ok = str(email_sec.get(sub, "")).lower() == cv
+                elif ck.startswith("header:"):
+                    hdr = ck.split(":", 1)[1]
+                    cond_ok = cv in headers_low.get(hdr, "")
+                elif ck == "evidence_contains":
+                    cond_ok = cv in (finding.sanitized_evidence or "").lower()
+                elif ck == "component_contains":
+                    cond_ok = cv in (finding.affected_component or "").lower()
+                if not cond_ok:
+                    continue
+
+            return rule
+        return None
+
+    @staticmethod
+    def _apply_learned_strategy(
+        finding: AegisFinding,
+        layers: RemediationGuidance,
+        rule: AdaptiveStrategyRule,
+        domain: str,
+    ) -> RemediationGuidance:
+        hdr_key, hdr_val = HEADER_DEFAULTS_BY_FINDING.get(
+            finding.finding_id, ("Content-Security-Policy", "default-src 'self'; object-src 'none';")
+        )
+        rendered_guidance = (
+            rule.recommended_guidance.replace("{header_key}", hdr_key)
+            .replace("{header_value}", hdr_val)
+            .replace("{domain}", domain)
+            .replace("{component}", finding.affected_component)
+        )
+        updates: dict[str, object] = {
+            "defensive_code_guidance": rendered_guidance,
+            "permanent_remediation": f"{layers.permanent_remediation} [Strategi Adaptif Terverifikasi {rule.strategy_id}: {rendered_guidance}]",
+        }
+        if rule.target_stack_label:
+            updates["target_stack_context"] = rule.target_stack_label
+        if rule.compatibility_note:
+            updates["compatibility_and_service_impact"] = rule.compatibility_note
+        return layers.model_copy(update=updates)
 
     def _build_for_finding(
         self,

@@ -103,6 +103,26 @@ class ChangeRiskTier(StrEnum):
     HIGH_RISK_APPROVAL_REQUIRED = "HIGH_RISK_APPROVAL_REQUIRED"
 
 
+class MemoryWriteDecision(StrEnum):
+    """MemSentry-inspired OWASP ASI06 memory write gatekeeper decisions."""
+
+    ACCEPT = "ACCEPT"
+    REVIEW_DOWNGRADED = "REVIEW_DOWNGRADED"
+    QUARANTINED = "QUARANTINED"
+
+
+class ErrorLifecycleStage(StrEnum):
+    """8-step verified anti-recurring error lifecycle (never RESOLVED on green test alone)."""
+
+    OPEN = "OPEN"
+    ROOT_CAUSED = "ROOT_CAUSED"
+    RED_VERIFIED = "RED_VERIFIED"
+    PATCHED = "PATCHED"
+    GREEN_VERIFIED = "GREEN_VERIFIED"
+    NO_REGRESSION = "NO_REGRESSION"
+    RESOLVED = "RESOLVED"
+
+
 class DataHandlingPolicy(BaseModel):
     confidentiality: ConfidentialityLevel = ConfidentialityLevel.CONFIDENTIAL
     allow_external_llm: bool = False
@@ -364,6 +384,65 @@ class ChangeGovernanceReport(BaseModel):
     validation_details: list[str] = Field(default_factory=list)
     rollback_command: str
     allowed_to_commit: bool
+
+
+class LearningIntegrityResult(BaseModel):
+    """Outcome of LearningIntegrityEngine write gate (OWASP ASI06 poisoning & contradiction defense)."""
+
+    decision: MemoryWriteDecision
+    assigned_epistemic_status: EpistemicStatus
+    entry_id: int | None = None
+    reasons: list[str] = Field(default_factory=list)
+    contradicting_entry_ids: list[int] = Field(default_factory=list)
+    secrets_stripped: int = 0
+    prompt_injection_blocked: bool = False
+
+
+class AdaptiveStrategyRule(BaseModel):
+    """Generalizable, verified problem-solving strategy stored in long-term `strategy` memory."""
+
+    strategy_id: str
+    trigger_finding_prefix: str
+    trigger_stack_tokens: list[str] = Field(default_factory=list)
+    condition_key: str = ""
+    condition_value: str = ""
+    target_stack_label: str = ""
+    recommended_guidance: str
+    compatibility_note: str = ""
+    rationale: str = ""
+    verified_by: str = "aegis_learning_integrity"
+
+
+class AntiRepeatVerificationRecord(BaseModel):
+    """8-step Anti-Recurring Error proof record (requires Red fail-before-fix + Green + No-Regression)."""
+
+    error_id: str
+    error_classification: str
+    root_cause: str
+    evidence_hash: str
+    regression_test_path: str
+    red_failed_on_buggy: bool = False
+    green_passed_on_fixed: bool = False
+    full_suite_no_regression: bool = False
+    lesson_verified: bool = False
+    stage: ErrorLifecycleStage = ErrorLifecycleStage.OPEN
+    resolved: bool = False
+    blocking_reasons: list[str] = Field(default_factory=list)
+
+
+class AgentCognitiveScorecard(BaseModel):
+    """Empirical evaluation of one agent's real contribution, quality, independence, and cost."""
+
+    agent_id: str
+    role: str
+    active_in_core_pipeline: bool
+    decision_quality_score: float = Field(ge=0.0, le=1.0)
+    independence_score: float = Field(ge=0.0, le=1.0)
+    consistency_score: float = Field(ge=0.0, le=1.0)
+    avg_duration_ms: float = 0.0
+    error_rate: float = 0.0
+    efficiency_status: str  # HIGH_VALUE, SPECIALIZED_ON_DEMAND, UNDERUTILIZED_OVERLAP
+    recommendation: str
 
 
 class RemediationGuidance(BaseModel):

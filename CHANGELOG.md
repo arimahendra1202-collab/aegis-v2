@@ -1,6 +1,22 @@
-# CHANGELOG — AEGIS V6
+# CHANGELOG — AEGIS V7
 
 Format mengacu pada [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) dan [Semantic Versioning](https://semver.org/).
+
+## [0.7.0] — 2026-11-26 (AEGIS V7 — Adaptive Intelligence, 8-Layer Long-Term Memory, OWASP ASI06 Integrity & Independent Held-Out Lab)
+
+### Added
+- **8-Layer Long-Term Intelligence Memory (`src/aegis/memory/store.py`):** Memperluas SQLite WAL + FTS5 + `sqlite-vec` ke 8 lapisan kognitif (`episodic`, `semantic`, `procedural`, `error`, `strategy`, `evaluation`, `short_term`, `long_term`) lengkap dengan `context_json`, `expires_at`, tabel audit `memory_history` immutable, migrasi skema otomatis tanpa kehilangan data dari tabel V6 5-lapis, `expire_stale_entries()`, `rollback_entry()`, `store_verified_strategy()`, dan `load_verified_strategies()`.
+- **Learning Integrity Engine — OWASP ASI06 Defense (`src/aegis/memory/integrity.py`, CLI `aegis memory-integrity`):** Write-gatekeeper deterministik bergaya MemSentry yang mengkarantina upaya prompt/memory poisoning (`QUARANTINED`), menyanitasi PII & kredensial sebelum masuk memori bersama, menurunkan sumber eksternal tak tepercaya ke `UNVERIFIED_EXTERNAL` (diblokir menulis ke layer `strategy`), mendeteksi kontradiksi terhadap fakta terverifikasi (`REVIEW_DOWNGRADED`), serta mendukung expiry & rollback pengetahuan salah.
+- **True Cross-Session Adaptive Strategy Execution (`src/aegis/intelligence/remediation.py`, `src/aegis/agents/catalog.py`):** Menutup kelemahan terbesar V6 (`_recalled_memory` no-op). `RemediationAgent` kini memuat `AdaptiveStrategyRule` terverifikasi dari SQLite lintas cold-restart dan menerapkannya secara generalizable ke target/domain unseen baru (terbukti menaikkan akurasi remediasi unseen dari **0,00% → 100,00%** setelah restart penuh pada stack Vercel, Caddy, dan Null-SPF tanpa MX).
+- **8-Step Verified Anti-Recurring Error System (`src/aegis/intelligence/anti_repeat.py`):** Menegakkan state machine ketat `OPEN -> ROOT_CAUSED -> RED_VERIFIED -> PATCHED -> GREEN_VERIFIED -> NO_REGRESSION -> RESOLVED`, menolak tes tautologi yang gagal membuktikan error pada kondisi bug lama (`RED_PROOF_FAILED`), serta menyediakan `audit_historical_lessons()` untuk memverifikasi cakupan tes `LL-001`..`LL-011`.
+- **Empirical 16-Agent Cognitive Evaluator (`src/aegis/intelligence/agent_evaluator.py`, CLI `aegis eval-agents`):** Mengevaluasi seluruh 16 agent pada kualitas keputusan, independensi, konsistensi, latensi, error rate, dan mengklasifikasikan secara jujur 7 `HIGH_VALUE`, 5 `SPECIALIZED_ON_DEMAND`, dan 4 `UNDERUTILIZED_OVERLAP` tanpa menambah jumlah agent.
+- **Independent V7 Held-Out Benchmark Laboratory (`src/aegis/benchmark/v7_lab.py`, CLI `aegis benchmark-v7`):** Laboratorium benchmark independen (terpisah total dari fixture kalibrasi V4–V6) yang menguji target unseen + berkas aman True-Negative (`0` FP) + payload poisoning OWASP ASI06 + cold-restart generalization + 11 metrik objektif Section F.
+
+### Fixed
+- **Anti-Echo-Chamber Consensus (`src/aegis/intelligence/consensus.py`):** Menambahkan gerbang bukti independen (`UNSUPPORTED_CLAIM`) dan penolakan kesepakatan antar-agent tanpa bukti independen (`UNVERIFIED_CONSENSUS`) — konsensus tanpa bukti tidak lagi pernah dianggap kebenaran terverifikasi.
+- **Bug Kebijakan Lisensi `AGPL-3.0` di `RepositoryAdaptationAgent` (`src/aegis/agents/catalog.py`):** Memperbaiki bug lama di mana `"GPL" in "AGPL-3.0"` memicu `CLI_SUBPROCESS_ISOLATED` sebelum cek `AGPL`; kini `AGPL`/`SSPL` selalu diperiksa pertama dan dikarantina (`QUARANTINE_DO_NOT_INTEGRATE`) — bug nyata yang tertangkap oleh evaluator 16-agent V7 (`LL-011`).
+- **Drift Referensi Tes `LL-001` (`LESSONS_LEARNED.md`):** Memperbaiki path tes historis `LL-001` ke berkas tes aktual yang terverifikasi di disk (`10/10` → `11/11` terverifikasi).
+- **Passive Fingerprinting `Caddy` & `mx_count` (`deep_website.py`, `passive_intel.py`):** Menambahkan deteksi pasif header `Server: Caddy` dan pencatatan `mx_count` pada `email_security`.
 
 ## [0.6.0] — 2026-11-26 (AEGIS V6 — Continuous Intelligence, Epistemic Memory, Consensus, Auto-Regression & Safe Evolution)
 

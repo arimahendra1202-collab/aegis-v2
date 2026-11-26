@@ -613,6 +613,76 @@ def synthesize_regression(
     console.print(tbl)
 
 
+@app.command("benchmark-v7")
+def benchmark_v7(
+    no_update_md: bool = typer.Option(False, "--no-update-md", help="Jangan tulis ulang BENCHMARK_REPORT.md."),
+) -> None:
+    """Jalankan Laboratorium Benchmark Independen AEGIS V7 (Held-Out Unseen Targets, Pre vs Post Learning, OWASP ASI06)."""
+    from aegis.benchmark.v7_lab import V7IndependentBenchmarkLab
+
+    r = V7IndependentBenchmarkLab(Path.cwd()).run(update_markdown=not no_update_md)
+    tbl = Table(title=f"AEGIS V7 Independent Held-Out Benchmark — {r.run_id}")
+    tbl.add_column("Metrik", style="cyan")
+    tbl.add_column("Nilai", style="bold")
+    tbl.add_row("Held-Out Precision / Recall", f"{r.precision:.2%} / {r.recall:.2%} (Clean FP={r.clean_file_false_positives})")
+    tbl.add_row("Remediation Accuracy (Before -> After)", f"{r.remediation_accuracy_before:.2%} -> {r.remediation_accuracy_after:.2%} (+{r.remediation_accuracy_delta:.2%})")
+    tbl.add_row("Unseen Generalization Score", f"{r.unseen_generalization_score:.2%} ({', '.join(r.cross_session_strategies_recalled)})")
+    tbl.add_row("OWASP ASI06 Poisoning Blocked", f"{r.poisoning_attacks_blocked}/{r.poisoning_attacks_total} | Contradiction={r.contradiction_caught} | Rollback={r.rollback_verified}")
+    tbl.add_row("Anti-Repeat 8-Step (Red->Green)", f"Resolved={r.anti_repeat_red_green_resolved} | Tautology Rejected={r.tautological_test_rejected}")
+    tbl.add_row("Unverified Consensus Trap Rejected", f"{r.unverified_consensus_rejected} | Hallucination Rate={r.hallucination_rate:.2%}")
+    tbl.add_row("16-Agent Evaluation", f"High={r.agents_high_value}, On-Demand={r.agents_specialized_on_demand}, Overlap={r.agents_underutilized_overlap}")
+    tbl.add_row("Auth & Safety Compliance", f"{r.authorization_compliance_rate:.2%} (Scope={r.scope_guardrail_blocks}/4, FalseAllows={r.scope_false_allows})")
+    tbl.add_row("Tokens / Cost / Latency / RAM", f"{r.tokens_used} tok / ${r.estimated_cost_usd:.2f} / {r.total_duration_ms} ms / {r.peak_memory_mb} MB")
+    console.print(tbl)
+
+
+@app.command("eval-agents")
+def eval_agents() -> None:
+    """Jalankan Evaluasi Kognitif Empiris terhadap seluruh 16 agent AEGIS V7."""
+    from aegis.intelligence.agent_evaluator import MultiAgentCognitiveEvaluator
+
+    cards = MultiAgentCognitiveEvaluator().evaluate_all(Path.cwd())
+    tbl = Table(title=f"AEGIS V7 16-Agent Cognitive Evaluation ({len(cards)} agents)")
+    tbl.add_column("Agent ID", style="bold")
+    tbl.add_column("Core")
+    tbl.add_column("Quality", justify="right")
+    tbl.add_column("Indep.", justify="right")
+    tbl.add_column("Consist.", justify="right")
+    tbl.add_column("Latency", justify="right")
+    tbl.add_column("Status", style="cyan")
+    for c in cards:
+        tbl.add_row(
+            c.agent_id,
+            "Yes" if c.active_in_core_pipeline else "No",
+            f"{c.decision_quality_score:.2f}",
+            f"{c.independence_score:.2f}",
+            f"{c.consistency_score:.2f}",
+            f"{c.avg_duration_ms} ms",
+            c.efficiency_status,
+        )
+    console.print(tbl)
+
+
+@app.command("memory-integrity")
+def memory_integrity() -> None:
+    """Periksa status 8-layer Long-Term Intelligence Memory, kedaluwarsa pengetahuan, dan strategi adaptif aktif."""
+    orch = AegisOrchestrator()
+    expired = orch.memory.expire_stale_entries()
+    stats = orch.memory.stats()
+    strats = orch.memory.load_verified_strategies()
+    console.print(
+        Panel.fit(
+            f"Layers Aktif       : {stats['layers']}\n"
+            f"Epistemic Buckets  : {stats['epistemic_breakdown']}\n"
+            f"History Records    : {stats.get('history_entries', 0)}\n"
+            f"Stale Expired Now  : {expired}\n"
+            f"Verified Strategies: {[s.strategy_id for s in strats]}\n"
+            f"Open Errors        : {len(orch.memory.list_open_errors())}",
+            title="AEGIS V7 Long-Term Memory Integrity",
+        )
+    )
+
+
 @app.command()
 def benchmark(
     no_update_md: bool = typer.Option(False, "--no-update-md", help="Jangan tulis ulang BENCHMARK_REPORT.md."),

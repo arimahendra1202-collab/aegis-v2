@@ -12,7 +12,7 @@ Berkas ini dikelola secara kolaboratif oleh engineer dan `ContinuousLearningAgen
 - **Akar Penyebab:** Mengandalkan popularitas repositori (bintang GitHub) tanpa memeriksa metadata lisensi aktual.
 - **Pelajaran:** Setiap kandidat wajib melewati pemeriksaan SPDX otomatis sebelum masuk status `VERIFIED`/`APPROVED`.
 - **Perbaikan Diterapkan:** `sslyze` dikarantina di `CAPABILITY_REGISTRY.json`, digantikan stdlib `ssl` pasif; OpenGrep (`v2.1.0`, LGPL-2.1 via subprocess terpisah) dipilih menggantikan bundling Semgrep Rules.
-- **Test Case Terkait:** `tests/test_supply_chain_and_registry.py::test_quarantined_capability_blocked`
+- **Test Case Terkait:** `tests/test_governance_and_sanitizer.py::test_quarantined_capability_blocked`, `tests/test_pipeline_and_benchmark.py::test_supply_chain_agent_flags_agpl_license`
 
 ## LL-002 — Arsitektur Harus Mengikuti Realitas Hardware Host (15,4 GB RAM / 0,5 GB VRAM)
 - **Tanggal:** 2026-11-26
@@ -94,3 +94,12 @@ Berkas ini dikelola secara kolaboratif oleh engineer dan `ContinuousLearningAgen
 - **Pelajaran:** Pembelajaran berkelanjutan yang dapat dipercaya wajib memisahkan status epistemik memori, menguji ulang setiap kelas kesalahan via regression test otomatis, menampakkan konflik antar-agent secara eksplisit, dan mengunci komponen keamanan kritis (`scope_guardian.py`) dengan persetujuan manusia wajib.
 - **Perbaikan Diterapkan:** Diimplementasikan Epistemic Memory Governance (`store.py`), Bounded Agentic Loop (`base.py`), `AutoRegressionTestSynthesizer` (`regression_gen.py`), `MultiAgentConsensusEngine` (`consensus.py`), 14-Check QA Gate (`report_qa.py`), dan `SafeChangeGovernanceEngine` (`change_gate.py`) dengan verifikasi benchmark V5 vs V6.
 - **Test Case Terkait:** `tests/test_v6_continuous_intelligence.py`
+
+## LL-011 — Bukti Adaptasi Lintas-Sesi Nyata, Bug Substring `AGPL` vs `GPL`, Drift Referensi `LL-001`, dan Anti-Echo-Chamber Consensus (V7)
+- **Tanggal:** 2026-11-26
+- **Kategori:** `ADAPTIVE_LEARNING_AND_VERIFICATION_INTEGRITY`
+- **Observasi:** Audit mendalam terhadap AEGIS V6 & eksekusi perdana Laboratorium V7 membongkar 4 cacat nyata: (1) `_recalled_memory` yang ditarik oleh `BaseAgent.run()` tidak pernah dibaca atau diterapkan oleh `RemediationAgent`, sehingga adaptasi lintas-sesi di V6 bernilai 0%; (2) `MultiAgentConsensusEngine` masih menghitung kesepakatan antar-agent tanpa bukti independen sebagai `agreement` serta tidak menangkap `UNVERIFIED_CONSENSUS` saat temuan diturunkan lebih dulu di tahap validasi; (3) `AntiRecurringErrorVerifier.audit_historical_lessons()` menemukan referensi test usang pada `LL-001` (`tests/test_supply_chain_and_registry.py` yang tidak ada di disk); dan (4) `MultiAgentCognitiveEvaluator` menangkap bug kebijakan lisensi lama di `RepositoryAdaptationAgent`: pemeriksaan `"GPL" in "AGPL-3.0"` bernilai `True` lebih dulu daripada pemeriksaan `"AGPL"`, sehingga lisensi `AGPL-3.0` keliru diklasifikasikan sebagai `CLI_SUBPROCESS_ISOLATED` alih-alih `QUARANTINE_DO_NOT_INTEGRATE`!
+- **Akar Penyebab:** Recall memori belum terhubung ke mesin strategi remediasi, urutan pencocokan substring lisensi menaruh `GPL` sebelum `AGPL`, dan verifikasi error V6 hanya mengecek Green pass tanpa bukti Red gagal pada bug lama.
+- **Pelajaran:** Pembelajaran adaptif harus dibuktikan melalui peningkatan akurasi terukur setelah cold-restart pada target unseen, setiap error harus melewati bukti Red→Green→No-Regression, konsensus tanpa bukti independen wajib ditolak, dan evaluasi empiris seluruh agent mampu membongkar bug tersembunyi di agent yang jarang dipanggil.
+- **Perbaikan Diterapkan:** Memori 8 lapis + `memory_history` + rollback/expiry (`store.py`), `LearningIntegrityEngine` anti-OWASP ASI06 (`integrity.py`), recall & eksekusi `AdaptiveStrategyRule` di `RemediationAgent` (`remediation.py`, `catalog.py`), penolakan `UNVERIFIED_CONSENSUS` (`consensus.py`), perbaikan urutan cek `AGPL`/`SSPL` sebelum `GPL` di `RepositoryAdaptationAgent`, perbaikan referensi test `LL-001`, `AntiRecurringErrorVerifier` 8-langkah (`anti_repeat.py`), `MultiAgentCognitiveEvaluator` (`agent_evaluator.py`), serta `V7IndependentBenchmarkLab` (`v7_lab.py`).
+- **Test Case Terkait:** `tests/test_v7_adaptive_learning_and_lab.py`

@@ -434,6 +434,7 @@ class AegisOrchestrator:
             "threats": rca_res.data.get("threats", []),
             "correlations": rca_res.data.get("correlations", []),
             "remediation_roadmap": rem_res.data.get("remediation_roadmap", []),
+            "applied_strategy_ids": rem_res.data.get("applied_strategy_ids", []),
             "coverage_matrix": [c.model_dump(mode="json") for c in coverage_matrix],
             "consensus_report": consensus_report.model_dump(mode="json"),
             "qa_result": rep_res.data.get("qa_result"),

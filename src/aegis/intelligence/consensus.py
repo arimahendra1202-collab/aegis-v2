@@ -70,9 +70,12 @@ class MultiAgentConsensusEngine:
             except ValueError:
                 hallucination_flags.append(f"Vektor CVSS v3.1 tidak valid pada {f.finding_id}: {f.cvss_vector}")
 
-        # 2. FindingValidationAgent Status vs Evidence Confidence (anti-overclaim)
+        # 2. FindingValidationAgent Status vs Evidence Confidence & Independent Evidence Grounding
+        placeholder_evidence = {"", "n/a", "none", "null", "unknown", "assumed", "consensus", "agreed"}
         for f in findings:
             total_checks += 1
+            ev_clean = (f.sanitized_evidence or "").strip()
+            has_observable_evidence = len(ev_clean) >= 8 and ev_clean.lower() not in placeholder_evidence
             overclaimed_version = (
                 f.finding_id.startswith("WEB-DEP-OUTDATED-")
                 and f.validation_status == FindingStatus.CONFIRMED
@@ -80,18 +83,30 @@ class MultiAgentConsensusEngine:
             low_conf_confirmed = (
                 f.validation_status == FindingStatus.CONFIRMED and f.confidence < 0.80
             )
-            if overclaimed_version or low_conf_confirmed:
+            ungrounded_confirmed = (
+                f.validation_status == FindingStatus.CONFIRMED and not has_observable_evidence
+            )
+            if overclaimed_version or low_conf_confirmed or ungrounded_confirmed:
+                reason_pos = (
+                    "Klaim CONFIRMED tanpa bukti observasi independen yang memadai (min 8 karakter non-placeholder)"
+                    if ungrounded_confirmed
+                    else "Bukti berbasis versi/keyakinan < 0.80 wajib berstatus POTENTIAL"
+                )
+                if ungrounded_confirmed:
+                    hallucination_flags.append(
+                        f"UNSUPPORTED_CLAIM: `{f.finding_id}` berstatus CONFIRMED tanpa bukti independen yang dapat diverifikasi."
+                    )
                 disagreements.append(
                     AgentDisagreement(
                         disagreement_id=f"DIS-VAL-{f.finding_id}",
                         topic=f"Status validasi CONFIRMED pada {f.finding_id}",
                         agent_a="security_audit",
-                        position_a=f"Status={f.validation_status.value}, confidence={f.confidence}",
+                        position_a=f"Status={f.validation_status.value}, confidence={f.confidence}, evidence_len={len(ev_clean)}",
                         agent_b="finding_validation_consensus",
-                        position_b="Bukti berbasis versi/keyakinan < 0.80 wajib berstatus POTENTIAL",
+                        position_b=reason_pos,
                         resolution_strategy="CONSERVATIVE_DOWNGRADE",
                         resolved_outcome="Diturunkan otomatis ke POTENTIAL agar tidak overclaim.",
-                        requires_human_review=False,
+                        requires_human_review=ungrounded_confirmed,
                     )
                 )
                 updated_map[f.finding_id] = updated_map[f.finding_id].model_copy(
@@ -176,22 +191,57 @@ class MultiAgentConsensusEngine:
                 else:
                     agreements += 1
 
-        # 5. Explicit Peer / Host-AI Agent Disagreement Detection
+        # 5. Explicit Peer / Host-AI Agent Disagreement & Anti-Echo-Chamber Independent-Evidence Check
         for idx, opinion in enumerate(peer_opinions or [], start=1):
             fid = str(opinion.get("finding_id", ""))
             if fid not in updated_map:
                 continue
             total_checks += 1
+            orig = by_id[fid]
             cur = updated_map[fid]
             peer_agent = str(opinion.get("agent", f"peer_agent_{idx}"))
             peer_sev = str(opinion.get("proposed_severity", "")).upper()
             peer_status = str(opinion.get("proposed_status", "")).upper()
             reason = str(opinion.get("reason", "Penilaian peer berbeda."))
+            peer_evidence_ref = str(opinion.get("evidence_ref", "")).strip()
+            peer_explicit_no_evidence = opinion.get("independent_evidence") is False
 
+            ev_clean = (orig.sanitized_evidence or "").strip()
+            has_finding_evidence = len(ev_clean) >= 8 and ev_clean.lower() not in placeholder_evidence
+
+            agrees_with_orig = (not peer_sev or peer_sev == orig.severity.value) and (
+                not peer_status or peer_status == orig.validation_status.value
+            )
             conflict = (peer_sev and peer_sev != cur.severity.value) or (
                 peer_status and peer_status != cur.validation_status.value
             )
-            if conflict:
+
+            # V7 Rule (Section E): Check unverified echo-chamber agreement BEFORE conflict resolution!
+            if agrees_with_orig and (
+                (not has_finding_evidence)
+                or peer_explicit_no_evidence
+                or (peer_status == "CONFIRMED" and not peer_evidence_ref and not has_finding_evidence)
+            ):
+                msg = (
+                    f"UNVERIFIED_CONSENSUS: Kesepakatan antara pipeline dan `{peer_agent}` pada `{fid}` "
+                    "tidak didukung bukti independen yang dapat diverifikasi; tidak dianggap kebenaran terverifikasi."
+                )
+                hallucination_flags.append(msg)
+                disagreements.append(
+                    AgentDisagreement(
+                        disagreement_id=f"DIS-UNVERIFIED-CONSENSUS-{idx}-{fid}",
+                        topic=f"Konsensus tanpa bukti independen pada {fid}",
+                        agent_a="aegis_deterministic_pipeline",
+                        position_a=f"Status={orig.validation_status.value}, evidence_len={len(ev_clean)}",
+                        agent_b=peer_agent,
+                        position_b=f"Sepakat tanpa bukti independen ({reason})",
+                        resolution_strategy="REJECT_UNVERIFIED_CONSENSUS",
+                        resolved_outcome="Konsensus ditolak sebagai kebenaran terverifikasi; status diturunkan ke POTENTIAL.",
+                        requires_human_review=True,
+                    )
+                )
+                updated_map[fid] = cur.model_copy(update={"validation_status": FindingStatus.POTENTIAL})
+            elif conflict:
                 is_high = cur.severity in {Severity.CRITICAL, Severity.HIGH} or peer_sev in {"CRITICAL", "HIGH"}
                 disagreements.append(
                     AgentDisagreement(

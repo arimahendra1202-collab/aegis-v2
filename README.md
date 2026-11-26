@@ -1,9 +1,9 @@
-# PROJECT AEGIS V6
-**Autonomous Continuous Intelligence, Epistemic Memory, Multi-Agent Consensus & Verified Self-Evolution Security Platform**
+# PROJECT AEGIS V7
+**Adaptive Intelligence, 8-Layer Verified Continuous Learning, OWASP ASI06 Memory Integrity & Defensive Security Platform**
 
 > **RESEARCH FIRST · DISCOVER FIRST · REUSE FIRST · ADAPT FIRST · BUILD LAST RESORT · CONTINUOUSLY LEARN**
 
-AEGIS V6 (`v0.6.0`) adalah platform intelijen dan audit keamanan defensif multi-agent dengan filosofi **reuse-first**, **hemat resource** (dioptimalkan untuk Windows 11, 15,4 GB RAM, tanpa GPU diskret), **execution-layer Scope Guardian yang selalu aktif**, memori epistemik persisten, deteksi konflik/halusinasi antar-agent, sintesis regression test otomatis, dan tata kelola perubahan kode aman.
+AEGIS V7 (`v0.7.0`) adalah platform intelijen dan audit keamanan defensif multi-agent dengan filosofi **reuse-first**, **hemat resource** (dioptimalkan untuk Windows 11, 15,4 GB RAM, tanpa GPU diskret), **execution-layer Scope Guardian yang selalu aktif**, memori jangka panjang 8 lapis dengan pertahanan OWASP ASI06 (`LearningIntegrityEngine`), strategi adaptif lintas-sesi terverifikasi, anti-recurring error 8 langkah (Red→Green→No-Regression), evaluasi kognitif 16 agent, dan laboratorium benchmark held-out independen.
 
 ---
 
@@ -89,8 +89,11 @@ uv run aegis cve-intel CVE-2021-44228
 uv run aegis mcp-serve --show-config
 uv run aegis mcp-serve
 
-# 11. Jalankan benchmark V4 Before/After pada laboratorium lokal 127.0.0.1
+# 11. Jalankan benchmark kalibrasi V4/V6 & Laboratorium Held-Out Independen V7 + Evaluasi 16 Agent + Memory Integrity
 uv run aegis benchmark
+uv run aegis benchmark-v7
+uv run aegis eval-agents
+uv run aegis memory-integrity
 
 # 12. Jalankan seluruh automated test suite & linter
 uv run pytest -v

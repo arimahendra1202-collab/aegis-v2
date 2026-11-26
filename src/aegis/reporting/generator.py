@@ -24,6 +24,7 @@ from typing import Any
 from jinja2 import Environment, select_autoescape
 from markupsafe import Markup
 
+from aegis import __version__
 from aegis.governance.sanitizer import UntrustedDataSanitizer
 from aegis.intelligence.business_explainer import BUSINESS_GLOSSARY
 from aegis.intelligence.report_qa import ReportQualityAssuranceGate
@@ -1082,7 +1083,7 @@ class ReportGenerator:
     ) -> str:
         ctx = self._prepare_context(contract, findings, scope_summary, **kwargs)
         payload = {
-            "aegis_version": "0.6.0",
+            "aegis_version": __version__,
             "engagement_id": ctx["engagement_id"],
             "client_name": ctx["client_name"],
             "authorized_by": ctx["authorized_by"],

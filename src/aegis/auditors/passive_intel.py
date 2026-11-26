@@ -226,6 +226,7 @@ class PassiveIntelligenceAuditor:
                 dmarc_policy = "present"
 
         email_sec = {
+            "mx_count": len(records.get("MX", [])),
             "spf_present": bool(spf_records),
             "spf_policy": spf_policy,
             "spf_raw": spf_records[0] if spf_records else None,

@@ -1,3 +1,3 @@
-"""AEGIS V6 — Autonomous Continuous Intelligence & Verified Self-Evolution Security Platform."""
+"""AEGIS V7 — Adaptive Intelligence, 8-Layer Verified Continuous Learning & Defensive Security Platform."""
 
-__version__ = "0.6.0"
+__version__ = "0.7.0"

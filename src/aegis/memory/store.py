@@ -15,9 +15,20 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from aegis.models import BenchmarkMetrics, EpistemicStatus, ReflectionRecord
+from aegis.models import AdaptiveStrategyRule, BenchmarkMetrics, EpistemicStatus, ReflectionRecord
 
-VALID_LAYERS = frozenset({"short_term", "long_term", "episodic", "semantic", "procedural"})
+VALID_LAYERS = frozenset(
+    {
+        "short_term",
+        "long_term",
+        "episodic",
+        "semantic",
+        "procedural",
+        "error",
+        "strategy",
+        "evaluation",
+    }
+)
 VALID_EPISTEMIC = frozenset(s.value for s in EpistemicStatus)
 EMBEDDING_DIM = 128
 TOKEN_RE = re.compile(r"[a-z0-9_.-]{2,}")
@@ -92,7 +103,10 @@ class AegisMemoryStore:
                 """
                 CREATE TABLE IF NOT EXISTS memory_entries (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    layer TEXT NOT NULL CHECK(layer IN ('short_term','long_term','episodic','semantic','procedural')),
+                    layer TEXT NOT NULL CHECK(layer IN (
+                        'short_term','long_term','episodic','semantic','procedural',
+                        'error','strategy','evaluation'
+                    )),
                     content_hash TEXT NOT NULL,
                     topic TEXT NOT NULL,
                     content TEXT NOT NULL,
@@ -103,10 +117,26 @@ class AegisMemoryStore:
                     provenance TEXT NOT NULL DEFAULT '',
                     evidence_hash TEXT NOT NULL DEFAULT '',
                     verified_by TEXT NOT NULL DEFAULT '',
+                    context_json TEXT NOT NULL DEFAULT '{}',
+                    expires_at TEXT NOT NULL DEFAULT '',
                     tags_json TEXT NOT NULL DEFAULT '[]',
                     created_at TEXT NOT NULL,
                     updated_at TEXT NOT NULL,
                     UNIQUE(layer, content_hash)
+                );
+
+                CREATE TABLE IF NOT EXISTS memory_history (
+                    history_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    entry_id INTEGER NOT NULL,
+                    version INTEGER NOT NULL,
+                    action TEXT NOT NULL,
+                    previous_content TEXT NOT NULL DEFAULT '',
+                    new_content TEXT NOT NULL,
+                    previous_epistemic_status TEXT NOT NULL DEFAULT '',
+                    new_epistemic_status TEXT NOT NULL,
+                    reason TEXT NOT NULL DEFAULT '',
+                    actor TEXT NOT NULL DEFAULT 'system',
+                    changed_at TEXT NOT NULL
                 );
 
                 CREATE VIRTUAL TABLE IF NOT EXISTS memory_fts USING fts5(
@@ -173,7 +203,12 @@ class AegisMemoryStore:
 
     @staticmethod
     def _migrate_epistemic_columns(conn: sqlite3.Connection) -> None:
-        """Backward-compatible schema migration for existing SQLite memory databases."""
+        """Backward-compatible schema migration for existing V2-V6 SQLite databases."""
+        ddl_row = conn.execute(
+            "SELECT sql FROM sqlite_master WHERE type='table' AND name='memory_entries'"
+        ).fetchone()
+        ddl_sql = str(ddl_row["sql"]) if ddl_row and ddl_row["sql"] else ""
+
         cols = {
             row["name"]
             for row in conn.execute("PRAGMA table_info(memory_entries)").fetchall()
@@ -183,10 +218,67 @@ class AegisMemoryStore:
             "provenance": "TEXT NOT NULL DEFAULT ''",
             "evidence_hash": "TEXT NOT NULL DEFAULT ''",
             "verified_by": "TEXT NOT NULL DEFAULT ''",
+            "context_json": "TEXT NOT NULL DEFAULT '{}'",
+            "expires_at": "TEXT NOT NULL DEFAULT ''",
         }
         for col, ddl in additions.items():
             if col not in cols:
                 conn.execute(f"ALTER TABLE memory_entries ADD COLUMN {col} {ddl}")
+
+        # Upgrade legacy 5-layer CHECK constraint to full 8-layer cognitive memory
+        if ddl_sql and "'strategy'" not in ddl_sql:
+            conn.executescript(
+                """
+                DROP TRIGGER IF EXISTS memory_ai;
+                DROP TRIGGER IF EXISTS memory_au;
+                ALTER TABLE memory_entries RENAME TO _memory_entries_legacy;
+                CREATE TABLE memory_entries (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    layer TEXT NOT NULL CHECK(layer IN (
+                        'short_term','long_term','episodic','semantic','procedural',
+                        'error','strategy','evaluation'
+                    )),
+                    content_hash TEXT NOT NULL,
+                    topic TEXT NOT NULL,
+                    content TEXT NOT NULL,
+                    source TEXT NOT NULL,
+                    version INTEGER NOT NULL DEFAULT 1,
+                    confidence REAL NOT NULL DEFAULT 0.8,
+                    epistemic_status TEXT NOT NULL DEFAULT 'VERIFIED_FACT',
+                    provenance TEXT NOT NULL DEFAULT '',
+                    evidence_hash TEXT NOT NULL DEFAULT '',
+                    verified_by TEXT NOT NULL DEFAULT '',
+                    context_json TEXT NOT NULL DEFAULT '{}',
+                    expires_at TEXT NOT NULL DEFAULT '',
+                    tags_json TEXT NOT NULL DEFAULT '[]',
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL,
+                    UNIQUE(layer, content_hash)
+                );
+                INSERT INTO memory_entries (
+                    id, layer, content_hash, topic, content, source, version, confidence,
+                    epistemic_status, provenance, evidence_hash, verified_by,
+                    context_json, expires_at, tags_json, created_at, updated_at
+                )
+                SELECT
+                    id, layer, content_hash, topic, content, source, version, confidence,
+                    epistemic_status, provenance, evidence_hash, verified_by,
+                    context_json, expires_at, tags_json, created_at, updated_at
+                FROM _memory_entries_legacy;
+                DROP TABLE _memory_entries_legacy;
+                CREATE TRIGGER memory_ai AFTER INSERT ON memory_entries BEGIN
+                    INSERT INTO memory_fts(rowid, topic, content, source)
+                    VALUES (new.id, new.topic, new.content, new.source);
+                END;
+                CREATE TRIGGER memory_au AFTER UPDATE ON memory_entries BEGIN
+                    INSERT INTO memory_fts(memory_fts, rowid, topic, content, source)
+                    VALUES ('delete', old.id, old.topic, old.content, old.source);
+                    INSERT INTO memory_fts(rowid, topic, content, source)
+                    VALUES (new.id, new.topic, new.content, new.source);
+                END;
+                INSERT INTO memory_fts(memory_fts) VALUES('rebuild');
+                """
+            )
 
     def _upsert_vector(self, conn: sqlite3.Connection, row_id: int, text: str) -> None:
         if not self.vec_enabled:
@@ -209,6 +301,8 @@ class AegisMemoryStore:
         provenance: str = "",
         evidence_hash: str = "",
         verified_by: str = "",
+        context: dict[str, Any] | None = None,
+        expires_at: str = "",
         tags: list[str] | None = None,
     ) -> int:
         if layer not in VALID_LAYERS:
@@ -223,33 +317,56 @@ class AegisMemoryStore:
         now = datetime.now(UTC).isoformat()
         digest = hashlib.sha256(f"{topic}::{content}".encode()).hexdigest()
         ev_hash = evidence_hash or hashlib.sha256(f"{source}::{content}".encode()).hexdigest()[:16]
+        ctx_json = json.dumps(context or {}, ensure_ascii=False)
         tags_json = json.dumps(tags or [], ensure_ascii=False)
         embed_text = f"{topic} {content} {' '.join(tags or [])}"
         with self._connect() as conn:
             existing = conn.execute(
-                "SELECT id, version FROM memory_entries WHERE layer = ? AND content_hash = ?",
+                "SELECT id, version, content, epistemic_status FROM memory_entries WHERE layer = ? AND content_hash = ?",
                 (layer, digest),
             ).fetchone()
             if existing:
                 row_id = int(existing["id"])
+                new_ver = int(existing["version"]) + 1
                 conn.execute(
                     """
                     UPDATE memory_entries
                     SET version = ?, confidence = ?, epistemic_status = ?, provenance = ?,
-                        evidence_hash = ?, verified_by = ?, source = ?, tags_json = ?, updated_at = ?
+                        evidence_hash = ?, verified_by = ?, context_json = ?, expires_at = ?,
+                        source = ?, tags_json = ?, updated_at = ?
                     WHERE id = ?
                     """,
                     (
-                        existing["version"] + 1,
+                        new_ver,
                         confidence,
                         ep_val,
                         provenance or source,
                         ev_hash,
                         verified_by,
+                        ctx_json,
+                        expires_at,
                         source,
                         tags_json,
                         now,
                         row_id,
+                    ),
+                )
+                conn.execute(
+                    """
+                    INSERT INTO memory_history
+                        (entry_id, version, action, previous_content, new_content,
+                         previous_epistemic_status, new_epistemic_status, reason, actor, changed_at)
+                    VALUES (?, ?, 'UPDATE', ?, ?, ?, ?, 'upsert', ?, ?)
+                    """,
+                    (
+                        row_id,
+                        new_ver,
+                        str(existing["content"]),
+                        content,
+                        str(existing["epistemic_status"]),
+                        ep_val,
+                        verified_by or source,
+                        now,
                     ),
                 )
                 self._upsert_vector(conn, row_id, embed_text)
@@ -258,8 +375,9 @@ class AegisMemoryStore:
                 """
                 INSERT INTO memory_entries
                     (layer, content_hash, topic, content, source, version, confidence,
-                     epistemic_status, provenance, evidence_hash, verified_by, tags_json, created_at, updated_at)
-                VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?)
+                     epistemic_status, provenance, evidence_hash, verified_by,
+                     context_json, expires_at, tags_json, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     layer,
@@ -272,12 +390,23 @@ class AegisMemoryStore:
                     provenance or source,
                     ev_hash,
                     verified_by,
+                    ctx_json,
+                    expires_at,
                     tags_json,
                     now,
                     now,
                 ),
             )
             row_id = int(cur.lastrowid or 0)
+            conn.execute(
+                """
+                INSERT INTO memory_history
+                    (entry_id, version, action, previous_content, new_content,
+                     previous_epistemic_status, new_epistemic_status, reason, actor, changed_at)
+                VALUES (?, 1, 'CREATE', '', ?, '', ?, 'initial_write', ?, ?)
+                """,
+                (row_id, content, ep_val, verified_by or source, now),
+            )
             self._upsert_vector(conn, row_id, embed_text)
             return row_id
 
@@ -289,12 +418,13 @@ class AegisMemoryStore:
         verified_by: str,
         evidence_hash: str = "",
         confidence: float | None = None,
+        reason: str = "epistemic_transition",
     ) -> bool:
-        """Promotes or demotes a memory entry's epistemic classification with audit provenance."""
+        """Promotes or demotes a memory entry's epistemic classification with immutable history."""
         now = datetime.now(UTC).isoformat()
         with self._connect() as conn:
             row = conn.execute(
-                "SELECT id, version, confidence, evidence_hash FROM memory_entries WHERE id = ?",
+                "SELECT id, version, content, epistemic_status, confidence, evidence_hash FROM memory_entries WHERE id = ?",
                 (entry_id,),
             ).fetchone()
             if not row:
@@ -304,6 +434,7 @@ class AegisMemoryStore:
                 new_conf = min(new_conf, 0.25)
             elif new_status == EpistemicStatus.VERIFIED_FACT:
                 new_conf = max(new_conf, 0.90)
+            new_ver = int(row["version"]) + 1
             conn.execute(
                 """
                 UPDATE memory_entries
@@ -316,12 +447,176 @@ class AegisMemoryStore:
                     verified_by,
                     evidence_hash or str(row["evidence_hash"]),
                     new_conf,
-                    int(row["version"]) + 1,
+                    new_ver,
                     now,
                     entry_id,
                 ),
             )
+            conn.execute(
+                """
+                INSERT INTO memory_history
+                    (entry_id, version, action, previous_content, new_content,
+                     previous_epistemic_status, new_epistemic_status, reason, actor, changed_at)
+                VALUES (?, ?, 'PROMOTE_DEMOTE', ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    entry_id,
+                    new_ver,
+                    str(row["content"]),
+                    str(row["content"]),
+                    str(row["epistemic_status"]),
+                    new_status.value,
+                    reason,
+                    verified_by,
+                    now,
+                ),
+            )
             return True
+
+    def get_history(self, entry_id: int) -> list[dict[str, Any]]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM memory_history WHERE entry_id = ? ORDER BY version ASC, history_id ASC",
+                (entry_id,),
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+    def rollback_entry(
+        self,
+        entry_id: int,
+        to_version: int,
+        *,
+        actor: str = "learning_integrity",
+        reason: str = "rollback_invalid_knowledge",
+    ) -> bool:
+        """Restores a memory entry to an earlier verified version from immutable memory_history."""
+        now = datetime.now(UTC).isoformat()
+        with self._connect() as conn:
+            cur_row = conn.execute(
+                "SELECT id, topic, version, content, epistemic_status, tags_json FROM memory_entries WHERE id = ?",
+                (entry_id,),
+            ).fetchone()
+            hist_row = conn.execute(
+                "SELECT new_content, new_epistemic_status FROM memory_history WHERE entry_id = ? AND version = ?",
+                (entry_id, to_version),
+            ).fetchone()
+            if not cur_row or not hist_row:
+                return False
+            restored_content = str(hist_row["new_content"])
+            restored_status = str(hist_row["new_epistemic_status"])
+            new_ver = int(cur_row["version"]) + 1
+            new_digest = hashlib.sha256(f"{cur_row['topic']}::{restored_content}".encode()).hexdigest()
+            conn.execute(
+                """
+                UPDATE memory_entries
+                SET content = ?, content_hash = ?, epistemic_status = ?, version = ?, updated_at = ?
+                WHERE id = ?
+                """,
+                (restored_content, new_digest, restored_status, new_ver, now, entry_id),
+            )
+            conn.execute(
+                """
+                INSERT INTO memory_history
+                    (entry_id, version, action, previous_content, new_content,
+                     previous_epistemic_status, new_epistemic_status, reason, actor, changed_at)
+                VALUES (?, ?, 'ROLLBACK', ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    entry_id,
+                    new_ver,
+                    str(cur_row["content"]),
+                    restored_content,
+                    str(cur_row["epistemic_status"]),
+                    restored_status,
+                    f"{reason} (to v{to_version})",
+                    actor,
+                    now,
+                ),
+            )
+            tags = json.loads(str(cur_row["tags_json"] or "[]"))
+            self._upsert_vector(conn, entry_id, f"{cur_row['topic']} {restored_content} {' '.join(tags)}")
+            return True
+
+    def expire_stale_entries(self, now: datetime | None = None) -> int:
+        """Transitions expired memory entries (`expires_at < now`) to SUPERSEDED and logs history."""
+        ts = (now or datetime.now(UTC)).isoformat()
+        expired_count = 0
+        with self._connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT id, version, content, epistemic_status, expires_at
+                FROM memory_entries
+                WHERE expires_at != '' AND expires_at < ? AND epistemic_status != 'SUPERSEDED'
+                """,
+                (ts,),
+            ).fetchall()
+            for r in rows:
+                eid = int(r["id"])
+                new_ver = int(r["version"]) + 1
+                conn.execute(
+                    "UPDATE memory_entries SET epistemic_status = 'SUPERSEDED', version = ?, updated_at = ? WHERE id = ?",
+                    (new_ver, ts, eid),
+                )
+                conn.execute(
+                    """
+                    INSERT INTO memory_history
+                        (entry_id, version, action, previous_content, new_content,
+                         previous_epistemic_status, new_epistemic_status, reason, actor, changed_at)
+                    VALUES (?, ?, 'EXPIRE', ?, ?, ?, 'SUPERSEDED', ?, 'freshness_monitor', ?)
+                    """,
+                    (
+                        eid,
+                        new_ver,
+                        str(r["content"]),
+                        str(r["content"]),
+                        str(r["epistemic_status"]),
+                        f"expired_at={r['expires_at']}",
+                        ts,
+                    ),
+                )
+                expired_count += 1
+        return expired_count
+
+    def store_verified_strategy(
+        self, rule: AdaptiveStrategyRule, *, expires_at: str = ""
+    ) -> int:
+        """Persists a verified generalizable problem-solving strategy in the `strategy` memory layer."""
+        return self.put(
+            layer="strategy",
+            topic=f"strategy:{rule.strategy_id}",
+            content=rule.model_dump_json(),
+            source=f"verified_strategy:{rule.verified_by}",
+            confidence=0.95,
+            epistemic_status=EpistemicStatus.VERIFIED_FACT,
+            provenance=f"strategy:{rule.strategy_id}",
+            verified_by=rule.verified_by,
+            context={
+                "finding_prefix": rule.trigger_finding_prefix,
+                "stack_tokens": rule.trigger_stack_tokens,
+            },
+            expires_at=expires_at,
+            tags=["strategy", rule.trigger_finding_prefix, *rule.trigger_stack_tokens],
+        )
+
+    def load_verified_strategies(self) -> list[AdaptiveStrategyRule]:
+        """Loads all active, non-expired, verified strategies across process restarts."""
+        self.expire_stale_entries()
+        with self._connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT content FROM memory_entries
+                WHERE layer = 'strategy' AND epistemic_status = 'VERIFIED_FACT'
+                ORDER BY confidence DESC, updated_at DESC
+                """
+            ).fetchall()
+        strategies: list[AdaptiveStrategyRule] = []
+        for r in rows:
+            try:
+                strategies.append(AdaptiveStrategyRule.model_validate_json(str(r["content"])))
+            except (ValueError, TypeError):
+                # Non-strategy or malformed entry in strategy layer is safely ignored
+                strategies = strategies
+        return strategies
 
     def search(
         self,
@@ -643,11 +938,13 @@ class AegisMemoryStore:
             }
             lessons = conn.execute("SELECT COUNT(*) AS cnt FROM lessons_learned").fetchone()["cnt"]
             benches = conn.execute("SELECT COUNT(*) AS cnt FROM benchmark_runs").fetchone()["cnt"]
+            hist_cnt = conn.execute("SELECT COUNT(*) AS cnt FROM memory_history").fetchone()["cnt"]
         return {
             "db_path": str(self.db_path),
             "vec_enabled": self.vec_enabled,
             "layers": counts,
             "epistemic_breakdown": ep_counts,
+            "history_entries": hist_cnt,
             "lessons_learned": lessons,
             "benchmark_runs": benches,
         }

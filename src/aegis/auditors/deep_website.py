@@ -420,6 +420,8 @@ class DeepWebsiteAnalyzer:
             _add_tech("LiteSpeed", "Web Server", f"Server: {srv}", confidence=0.95)
         if "vercel" in srv.lower() or "x-vercel-id" in headers:
             _add_tech("Vercel", "Hosting / Edge", "x-vercel-id / Server header", confidence=0.98)
+        if "caddy" in srv.lower():
+            _add_tech("Caddy", "Web Server / Reverse Proxy", f"Server: {srv}", confidence=0.96)
         if "php" in xpb.lower():
             _add_tech("PHP", "Backend Runtime", f"X-Powered-By: {xpb}", confidence=0.95)
         if "express" in xpb.lower():
