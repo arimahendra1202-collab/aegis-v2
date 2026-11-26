@@ -87,6 +87,22 @@ class ModelTier(StrEnum):
     HOST_AI_PARALLEL = "HOST_AI_PARALLEL"
 
 
+class EpistemicStatus(StrEnum):
+    """Distinguishes verified facts from hypotheses, confirmed errors, and unverified data."""
+
+    VERIFIED_FACT = "VERIFIED_FACT"
+    HYPOTHESIS = "HYPOTHESIS"
+    CONFIRMED_ERROR = "CONFIRMED_ERROR"
+    UNVERIFIED_EXTERNAL = "UNVERIFIED_EXTERNAL"
+    SUPERSEDED = "SUPERSEDED"
+
+
+class ChangeRiskTier(StrEnum):
+    LOW_RISK = "LOW_RISK"
+    MEDIUM_RISK = "MEDIUM_RISK"
+    HIGH_RISK_APPROVAL_REQUIRED = "HIGH_RISK_APPROVAL_REQUIRED"
+
+
 class DataHandlingPolicy(BaseModel):
     confidentiality: ConfidentialityLevel = ConfidentialityLevel.CONFIDENTIAL
     allow_external_llm: bool = False
@@ -299,6 +315,57 @@ class HostAiOverlay(BaseModel):
     created_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
 
 
+class AgentDisagreement(BaseModel):
+    """Records a detected contradiction or conflict between two AEGIS agents or evidence layers."""
+
+    disagreement_id: str
+    topic: str
+    agent_a: str
+    position_a: str
+    agent_b: str
+    position_b: str
+    resolution_strategy: str
+    resolved_outcome: str
+    requires_human_review: bool = False
+
+
+class ConsensusReport(BaseModel):
+    """V6 Multi-Agent Consensus, Disagreement & Hallucination Audit summary."""
+
+    total_checks: int
+    agreements: int
+    disagreements: list[AgentDisagreement] = Field(default_factory=list)
+    hallucination_flags: list[str] = Field(default_factory=list)
+    consensus_score: float = Field(ge=0.0, le=1.0)
+
+
+class RegressionTestArtifact(BaseModel):
+    """Executable pytest regression test synthesized automatically from a recorded error."""
+
+    test_name: str
+    error_signature: str
+    file_path: str
+    syntax_valid: bool
+    executed: bool = False
+    passed: bool = False
+    summary: str = ""
+
+
+class ChangeGovernanceReport(BaseModel):
+    """V6 Safe AI Code-Change Governance report (risk tier, isolation, validation, rollback)."""
+
+    change_id: str
+    files_touched: list[str] = Field(default_factory=list)
+    risk_tier: ChangeRiskTier
+    requires_human_approval: bool
+    approval_granted: bool
+    isolation_verified: bool
+    validation_passed: bool
+    validation_details: list[str] = Field(default_factory=list)
+    rollback_command: str
+    allowed_to_commit: bool
+
+
 class RemediationGuidance(BaseModel):
     """V4/V5 5-Layer Context-Aware Remediation Intelligence plus compatibility & rollback."""
 
@@ -480,6 +547,9 @@ class AgentResult(BaseModel):
     duration_ms: float = 0.0
     model_tier_used: ModelTier = ModelTier.TIER_0_DETERMINISTIC
     tokens_used: int = 0
+    recalled_lessons_count: int = 0
+    self_evaluation_passed: bool = True
+    refinement_passes: int = 1
     reflection: ReflectionRecord | None = None
 
 
@@ -531,3 +601,10 @@ class BenchmarkMetrics(BaseModel):
     patch_validations_verified: int = 0
     deferred_active_actions: int = 0
     repeat_error_rate: float = 0.0
+    # V6 Continuous Intelligence & Verified Self-Evolution metrics
+    qa_checks_passed: int = 0
+    hallucination_traps_caught: int = 0
+    epistemic_separation_ok: bool = False
+    disagreements_detected: int = 0
+    auto_regression_verified: bool = False
+    change_gate_verified: bool = False

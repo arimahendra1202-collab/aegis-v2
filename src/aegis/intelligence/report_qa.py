@@ -14,6 +14,7 @@ from aegis.governance.sanitizer import UntrustedDataSanitizer
 from aegis.intelligence.scoring import calculate_cvss31
 from aegis.models import (
     AegisFinding,
+    ConsensusReport,
     DeferredAction,
     FindingStatus,
     QaIssue,
@@ -37,13 +38,14 @@ class ReportQualityAssuranceGate:
         profile: WebsiteProfile | None = None,
         correlations: list[RiskCorrelation] | None = None,
         deferred_actions: list[DeferredAction] | None = None,
+        consensus_report: ConsensusReport | None = None,
         modes_used: list[str] | None = None,
         technical_md: str = "",
         business_md: str = "",
         report_json: str = "",
     ) -> ReportQaResult:
         issues: list[QaIssue] = []
-        checks_run = 10
+        checks_run = 14
 
         # QA-01: Every finding must carry non-empty sanitized evidence
         for f in findings:
@@ -289,6 +291,107 @@ class ReportQualityAssuranceGate:
                     message="Mode C (pengujian aktif) tidak dijalankan tetapi belum didokumentasikan pada laporan.",
                 )
             )
+
+        # QA-11: CVSS v3.1 Score vs Finding Severity Band Alignment
+        for f in findings:
+            if f.severity != Severity.INFO and f.cvss_vector and f.cvss_vector.startswith("CVSS:3.1/"):
+                try:
+                    calc = calculate_cvss31(f.cvss_vector)
+                    if calc.severity != f.severity:
+                        issues.append(
+                            QaIssue(
+                                check_id="QA-11-CVSS-SEVERITY-ALIGNMENT",
+                                severity="WARNING",
+                                message=(
+                                    f"Temuan `{f.finding_id}` berstatus {f.severity.value} sementara "
+                                    f"vektor CVSS v3.1 (`{calc.score}`) masuk rentang {calc.severity.value}."
+                                ),
+                            )
+                        )
+                except ValueError:
+                    pass
+
+        # QA-12: Hallucination & Cross-Stack Template Drift Guard
+        if profile is not None:
+            stack_low = " ".join(t.name.lower() for t in profile.tech_stack)
+            has_firebase = "firebase" in stack_low
+            has_react_next = any(k in stack_low for k in ("next.js", "react"))
+            spf_policy = str((profile.email_security or {}).get("spf_policy", "")).lower()
+            for f in findings:
+                rl = f.remediation_layers
+                blob = " ".join(
+                    [
+                        f.remediation or "",
+                        (rl.defensive_code_guidance or "") if rl else "",
+                        (rl.permanent_remediation or "") if rl else "",
+                    ]
+                ).lower()
+                if not has_firebase and ("firebase.json" in blob or "firestore.rules" in blob):
+                    issues.append(
+                        QaIssue(
+                            check_id="QA-12-HALLUCINATION-STACK-DRIFT",
+                            severity="ERROR",
+                            message=f"Hallucination stack drift pada `{f.finding_id}`: menyebut Firebase pada target non-Firebase.",
+                        )
+                    )
+                if not has_react_next and "dangerouslysetinnerhtml" in blob:
+                    issues.append(
+                        QaIssue(
+                            check_id="QA-12-HALLUCINATION-STACK-DRIFT",
+                            severity="ERROR",
+                            message=f"Hallucination stack drift pada `{f.finding_id}`: menyebut React API pada target non-React.",
+                        )
+                    )
+                if spf_policy == "missing" and f.finding_id.startswith("DNS-SPF-") and "spf ganda" in blob:
+                    issues.append(
+                        QaIssue(
+                            check_id="QA-12-HALLUCINATION-STACK-DRIFT",
+                            severity="ERROR",
+                            message=f"Template drift pada `{f.finding_id}`: menyebut 'SPF ganda' padahal `spf_policy=missing`.",
+                        )
+                    )
+
+        # QA-13: Structural Set-Cookie Raw Value Leak Guard
+        if profile and "set-cookie" in profile.headers_observed:
+            sc_val = profile.headers_observed["set-cookie"]
+            cookie_attrs = {"path", "domain", "expires", "max-age", "samesite", "priority"}
+            for segment in sc_val.replace("|", ";").split(";"):
+                seg = segment.strip()
+                if "=" not in seg:
+                    continue
+                k, v = seg.split("=", 1)
+                if k.strip().lower() in cookie_attrs:
+                    continue
+                v_clean = v.strip()
+                if len(v_clean) >= 12 and not v_clean.startswith("[REDACTED:"):
+                    issues.append(
+                        QaIssue(
+                            check_id="QA-13-RAW-COOKIE-BLOB-GUARD",
+                            severity="ERROR",
+                            message=f"Nilai cookie mentah `{k.strip()}` belum teredaksi pada `profile.headers_observed['set-cookie']`.",
+                        )
+                    )
+                    break
+
+        # QA-14: Inter-Agent Consensus & Hallucination Flag Check
+        if consensus_report is not None:
+            for flag in consensus_report.hallucination_flags:
+                issues.append(
+                    QaIssue(
+                        check_id="QA-14-AGENT-DISAGREEMENT-CHECK",
+                        severity="ERROR",
+                        message=f"Hallucination flag dari ConsensusEngine: {flag}",
+                    )
+                )
+            for dis in consensus_report.disagreements:
+                if dis.requires_human_review:
+                    issues.append(
+                        QaIssue(
+                            check_id="QA-14-AGENT-DISAGREEMENT-CHECK",
+                            severity="WARNING",
+                            message=f"Ketidaksepakatan antar-agent `{dis.disagreement_id}` ({dis.agent_a} vs {dis.agent_b}) perlu tinjauan manusia.",
+                        )
+                    )
 
         has_error = any(i.severity == "ERROR" for i in issues)
         return ReportQaResult(

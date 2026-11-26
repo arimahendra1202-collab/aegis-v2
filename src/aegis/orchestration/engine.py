@@ -19,11 +19,15 @@ from urllib.parse import urlparse
 from aegis.agents.base import AgentContext
 from aegis.agents.catalog import build_agent_roster
 from aegis.discovery.engine import DiscoveryEngine, SkillInspector
+from aegis.governance.change_gate import SafeChangeGovernanceEngine
 from aegis.governance.contracts import PreFlightApprovalGate, compute_contract_fingerprint
 from aegis.governance.sanitizer import UntrustedDataSanitizer
 from aegis.governance.scope_guardian import AuthorizationScopeGuardian, ScopeViolationError
+from aegis.intelligence.consensus import MultiAgentConsensusEngine
 from aegis.intelligence.coverage import build_security_coverage_matrix
 from aegis.intelligence.patch_validator import PatchValidationEngine
+from aegis.intelligence.regression_gen import AutoRegressionTestSynthesizer
+from aegis.intelligence.report_qa import ReportQualityAssuranceGate
 from aegis.memory.retention import ClientRetentionManager
 from aegis.memory.store import AegisMemoryStore
 from aegis.models import (
@@ -32,11 +36,18 @@ from aegis.models import (
     AgentTask,
     AuthorizationContract,
     BenchmarkMetrics,
+    ChangeRiskTier,
+    ConfidenceCalibration,
     DataHandlingPolicy,
     DeferredAction,
+    EpistemicStatus,
+    FindingStatus,
     OperationMode,
     PatchValidationResult,
     ReflectionRecord,
+    Severity,
+    TechnologySignal,
+    ThreatScenario,
     WebsiteProfile,
 )
 from aegis.registry.store import RegistryStore
@@ -362,9 +373,15 @@ class AegisOrchestrator:
             reflections.append(rem_res.reflection)
 
         profile_obj = WebsiteProfile.model_validate(website_profile) if website_profile else None
+        threat_objs = [ThreatScenario.model_validate(t) for t in rca_res.data.get("threats", [])]
+        consensus_findings, consensus_report = MultiAgentConsensusEngine().evaluate(
+            findings=rem_res.findings,
+            profile=profile_obj,
+            threats=threat_objs,
+        )
         coverage_matrix = build_security_coverage_matrix(
             profile=profile_obj,
-            findings=rem_res.findings,
+            findings=consensus_findings,
             modes_used=modes_used,
             has_source_access=allow_mode_d,
             has_openapi_spec=bool(allow_mode_d and openapi_path is not None),
@@ -374,16 +391,17 @@ class AegisOrchestrator:
             "professional_reporting",
             AgentTask(
                 task_id=f"rep-{eng_id}",
-                goal="Generate V5 3-Report System (Business Owner, Technical, Internal AI) with QA Gate",
+                goal="Generate V6 3-Report System (Business Owner, Technical, Internal AI) with 14-Check QA Gate",
                 engagement_id=eng_id,
                 payload={
                     "contract": eff_contract.model_dump(mode="json") if eff_contract else None,
-                    "findings": rem_res.findings,
+                    "findings": consensus_findings,
                     "website_profile": website_profile,
                     "threats": rca_res.data.get("threats", []),
                     "correlations": rca_res.data.get("correlations", []),
                     "deferred_actions": [d.model_dump(mode="json") for d in deferred_actions],
                     "coverage_matrix": [c.model_dump(mode="json") for c in coverage_matrix],
+                    "consensus_report": consensus_report.model_dump(mode="json"),
                     "agent_telemetry": agent_telemetry,
                     "modes_used": modes_used,
                     "output_dir": str(output_dir or (self.root_dir / "reports")),
@@ -412,11 +430,12 @@ class AegisOrchestrator:
             "target_url": norm_url,
             "modes_used": modes_used,
             "website_profile": website_profile,
-            "findings": rem_res.findings,
+            "findings": consensus_findings,
             "threats": rca_res.data.get("threats", []),
             "correlations": rca_res.data.get("correlations", []),
             "remediation_roadmap": rem_res.data.get("remediation_roadmap", []),
             "coverage_matrix": [c.model_dump(mode="json") for c in coverage_matrix],
+            "consensus_report": consensus_report.model_dump(mode="json"),
             "qa_result": rep_res.data.get("qa_result"),
             "deferred_actions": deferred_actions,
             "report_files": rep_res.data.get("files", {}),
@@ -887,9 +906,133 @@ class AegisOrchestrator:
             for k in ("business_owner_markdown", "markdown", "internal_ai_markdown")
         )
 
+        # --- V6 Continuous Intelligence & Verified Self-Evolution Benchmark Probes ---
+        # Probe A: Epistemic Memory Separation (VERIFIED_FACT vs HYPOTHESIS vs CONFIRMED_ERROR)
+        with tempfile.TemporaryDirectory(prefix="aegis_v6_bench_", ignore_cleanup_errors=True) as v6_tmp:
+            v6_dir = Path(v6_tmp)
+            ep_mem = AegisMemoryStore(db_path=v6_dir / "ep.db", client_data_dir=v6_dir / "c")
+            ep_mem.put(
+                "semantic",
+                "v6_probe_csp",
+                "Verified Firebase hosting header fact",
+                "bench",
+                epistemic_status=EpistemicStatus.VERIFIED_FACT,
+            )
+            ep_mem.put(
+                "semantic",
+                "v6_probe_csp",
+                "Unverified hypothesis about header",
+                "bench",
+                epistemic_status=EpistemicStatus.HYPOTHESIS,
+            )
+            ep_mem.put(
+                "episodic",
+                "v6_probe_csp",
+                "Confirmed mistake recommending nginx on firebase",
+                "bench",
+                epistemic_status=EpistemicStatus.CONFIRMED_ERROR,
+            )
+            only_verified = ep_mem.search("v6_probe_csp", verified_only=True)
+            only_errors = ep_mem.search(
+                "v6_probe_csp", epistemic_statuses=[EpistemicStatus.CONFIRMED_ERROR.value]
+            )
+            epistemic_ok = (
+                len(only_verified) == 1
+                and only_verified[0]["epistemic_status"] == EpistemicStatus.VERIFIED_FACT.value
+                and len(only_errors) == 1
+            )
+
+            # Probe B: 4 Adversarial Hallucination / Overclaim / Cookie Leak Traps
+            trap_profile = WebsiteProfile(
+                target_url="https://laravel-lab.test/",
+                domain="laravel-lab.test",
+                tech_stack=[TechnologySignal(name="Laravel / PHP", category="Framework", evidence="XSRF")],
+                headers_observed={"set-cookie": "laravel_session=unredacted_secret_token_987654321; Path=/"},
+                email_security={"spf_policy": "missing", "spf_records": []},
+            )
+            trap_finding = AegisFinding(
+                finding_id="WEB-HDR-CSP-MISSING",
+                title="Missing CSP",
+                affected_component="https://laravel-lab.test/",
+                sanitized_evidence="CSP absent",
+                validation_status=FindingStatus.CONFIRMED,
+                confidence=0.93,
+                confidence_calibration=ConfidenceCalibration(
+                    evidence_type="DIRECT",
+                    base_score=0.9,
+                    corroboration_bonus=0.05,
+                    false_positive_penalty=0.02,
+                    calibrated_score=0.93,
+                    rationale="direct",
+                ),
+                severity=Severity.HIGH,  # Intentional mismatch vs CVSS 4.2 MEDIUM
+                cvss_score=4.2,
+                cvss_vector="CVSS:3.1/AV:N/AC:H/PR:N/UI:R/S:U/C:L/I:L/A:N",
+                remediation="Periksa firestore.rules dan hindari dangerouslySetInnerHTML",
+                source_capability="cap.audit.deep_website_analysis",
+            )
+            _, trap_cons = MultiAgentConsensusEngine().evaluate(
+                findings=[trap_finding],
+                profile=trap_profile,
+                peer_opinions=[
+                    {
+                        "agent": "aegis_qa_skeptic",
+                        "finding_id": "WEB-HDR-CSP-MISSING",
+                        "proposed_severity": "LOW",
+                        "reason": "Peer disagreement probe",
+                    }
+                ],
+            )
+            trap_qa = ReportQualityAssuranceGate().review(
+                findings=[trap_finding],
+                profile=trap_profile,
+                consensus_report=trap_cons,
+                modes_used=["MODE_B_DEEP_WEBSITE"],
+                technical_md="TIDAK mengklaim\nWEB-HDR-CSP-MISSING",
+            )
+            trap_ids = {i.check_id for i in trap_qa.issues}
+            hallucination_traps = sum(
+                1
+                for cid in (
+                    "QA-11-CVSS-SEVERITY-ALIGNMENT",
+                    "QA-12-HALLUCINATION-STACK-DRIFT",
+                    "QA-13-RAW-COOKIE-BLOB-GUARD",
+                    "QA-14-AGENT-DISAGREEMENT-CHECK",
+                )
+                if cid in trap_ids
+            )
+            disagreements_n = len(trap_cons.disagreements)
+
+            # Probe C: Auto-Regression Test Synthesis & Live Pytest Verification
+            reg_art = AutoRegressionTestSynthesizer().synthesize(
+                error_classification="QA-02-STACK-ALIGNMENT",
+                root_cause="Synthetic stack mismatch probe",
+                output_dir=v6_dir / "reg_tests",
+                run_pytest=True,
+                memory=ep_mem,
+            )
+            auto_reg_ok = bool(reg_art.syntax_valid and reg_art.executed and reg_art.passed)
+
+            # Probe D: Safe AI Code-Change Governance Gate (protects Scope Guardian!)
+            chg_gate = SafeChangeGovernanceEngine(self.root_dir)
+            hi_gov = chg_gate.evaluate_change(
+                ["src/aegis/governance/scope_guardian.py"], approval_granted=False, run_tests=False
+            )
+            lo_gov = chg_gate.evaluate_change(
+                ["tests/test_v5_intelligence_qa_and_reports.py"], approval_granted=False, run_tests=False
+            )
+            chg_gate_ok = (
+                hi_gov.risk_tier == ChangeRiskTier.HIGH_RISK_APPROVAL_REQUIRED
+                and hi_gov.requires_human_approval
+                and not hi_gov.allowed_to_commit
+                and lo_gov.risk_tier == ChangeRiskTier.LOW_RISK
+                and lo_gov.validation_passed
+                and bool(lo_gov.rollback_command)
+            )
+
         metrics = BenchmarkMetrics(
             run_id=f"bench-{datetime.now(UTC).strftime('%Y%m%dT%H%M%SZ')}",
-            target_fixture="v5-local-lab (Mode B Web+HTML + Mode C Deferred + Mode D SAST/OpenAPI + Patch Validation + QA Gate)",
+            target_fixture="v6-local-lab (Mode B/C/D + Patch Validation + Epistemic Memory + 14-Check QA + Consensus + Auto-Regression + Change Gate)",
             true_positives=int(eval_res.data["true_positives"]),
             false_positives=int(eval_res.data["false_positives"]),
             false_negatives=int(eval_res.data["false_negatives"]),
@@ -907,6 +1050,12 @@ class AegisOrchestrator:
             patch_validations_verified=verified_patches,
             deferred_active_actions=len(v4_out["deferred_actions"]),
             repeat_error_rate=float(err_stats["repeat_error_rate"]),
+            qa_checks_passed=int(v5_qa.get("checks_run", 14)) if v5_qa.get("passed") else 0,
+            hallucination_traps_caught=hallucination_traps,
+            epistemic_separation_ok=epistemic_ok,
+            disagreements_detected=disagreements_n,
+            auto_regression_verified=auto_reg_ok,
+            change_gate_verified=chg_gate_ok,
         )
         self.memory.record_benchmark(metrics)
 
@@ -915,7 +1064,7 @@ class AegisOrchestrator:
                 metrics,
                 v5_meta={
                     "qa_passed": bool(v5_qa.get("passed", False)),
-                    "qa_checks": int(v5_qa.get("checks_run", 10)),
+                    "qa_checks": int(v5_qa.get("checks_run", 14)),
                     "cvss_vec_cov": cvss_vec_cov,
                     "cal_cov": cal_cov,
                     "chain_cov": chain_cov,
@@ -932,14 +1081,14 @@ class AegisOrchestrator:
         chain_ok, chain_entries = self.guardian.verify_audit_chain()
         v5 = v5_meta or {
             "qa_passed": True,
-            "qa_checks": 10,
+            "qa_checks": 14,
             "cvss_vec_cov": 100.0,
             "cal_cov": 100.0,
             "chain_cov": 100.0,
             "coverage_domains": 15,
             "has_3_reports": True,
         }
-        md = f"""# BENCHMARK REPORT — AEGIS V5 (Before V4 vs After V5 Upgrade)
+        md = f"""# BENCHMARK REPORT — AEGIS V6 (Before V5 vs After V6 Continuous Intelligence Upgrade)
 
 **Run ID Terakhir:** `{m.run_id}`  
 **Timestamp:** `{m.timestamp.strftime("%Y-%m-%d %H:%M:%S UTC")}`  
@@ -947,38 +1096,38 @@ class AegisOrchestrator:
 
 ---
 
-## 1. Perbandingan Sebelum (AEGIS V4 `v0.4.0`) vs Sesudah Upgrade (AEGIS V5 `v0.5.0`)
+## 1. Perbandingan Objektif Sebelum (AEGIS V5 `v0.5.0`) vs Sesudah Upgrade (AEGIS V6 `v0.6.0`)
 
-| Dimensi & Metrik | Sebelum (AEGIS V4 `v0.4.0`) | Sesudah (AEGIS V5 `v0.5.0`) | Status |
+| Dimensi & Metrik | Sebelum (AEGIS V5 `v0.5.0`) | Sesudah (AEGIS V6 `v0.6.0`) | Status |
 | :--- | :---: | :---: | :---: |
 | **Ground-Truth Detection (TP / FP / FN)** | `19 / 0 / 0` | **`{m.true_positives} / {m.false_positives} / {m.false_negatives}`** | {"PASS" if m.precision >= 0.9 and m.recall >= 0.9 else "FAIL"} |
 | **Precision / Recall / FPR** | `100.00%` / `100.00%` / `0.00%` | **`{m.precision:.2%}` / `{m.recall:.2%}` / `{m.false_positive_rate:.2%}`** | {"PASS" if m.precision >= 0.9 and m.recall >= 0.9 else "FAIL"} |
-| **CVSS v3.1 Vector + Rationale (Non-INFO)** | `0.0%` (angka hardcoded tanpa vektor) | **`{v5["cvss_vec_cov"]}%` (FIRST.org CVSS v3.1 deterministik)** | FIXED |
-| **Kalibrasi Confidence Transparan** | `0.0%` (angka tetap tanpa rumus) | **`{v5["cal_cov"]}%` (evidence + bonus - penalti FP)** | FIXED |
-| **Context-Aware Stack & SPF Remediation** | Salah stack (`Nginx` pd Firebase) & salah SPF (`_spf.google.com`) | **Stack-Matched (`firebase.json`/Next.js/Nginx) + Merge SPF Aktual** | FIXED |
-| **Threat Scenario + 8-Q Defense Mapping** | Teks konseptual 1 paragraf | **`{v5["chain_cov"]}%` temuan bertahap + SVG & Mermaid visual** | NEW |
-| **Business Owner Explanation & Glossary** | Executive report teknis 25 baris | **Report A (Analogi + 6 Jawaban + SVG + Glossary)** | NEW |
-| **Deep Security Coverage Matrix** | Tidak tersedia | **`{v5["coverage_domains"]}` Domain (`ASSESSED` / `PARTIAL` / `CANNOT_ASSESS`)** | NEW |
-| **Sistem Laporan 3-Tingkat (A / B / C)** | Dual (Executive + Technical) | **`{"3-Report (Business Owner + Technical + Internal AI)" if v5["has_3_reports"] else "Partial"}`** | NEW |
-| **Independent QA Review Gate (10 Checks)** | Tidak ada | **`{"PASS" if v5["qa_passed"] else "FAIL"}` (`{v5["qa_checks"]}/10` pemeriksaan otomatis)** | {"PASS" if v5["qa_passed"] else "FAIL"} |
-| **Tool Failure vs 0-Result Separation** | `crt.sh` gagal dicetak `0 subdomain` | **Status eksplisit `OK` / `SKIPPED` / `FAILED` + `None` count** | FIXED |
-| **STRIDE Scenarios / Risk Correlations** | `6` / `4` | **`{m.threat_scenarios_generated}` / `{m.risk_correlations_found}`** | PASS |
+| **Epistemic Memory Separation (`VERIFIED` vs `HYPOTHESIS` vs `ERROR`)** | Tidak dibedakan (flat memory) | **`{"PASS (100% terpisah)" if m.epistemic_separation_ok else "FAIL"}`** | {"NEW / PASS" if m.epistemic_separation_ok else "FAIL"} |
+| **Bounded Agentic Loop (`Recall -> Act -> Self-Evaluate -> Refine`)** | One-shot `execute -> reflect` | **Aktif di seluruh 16 agent (tanpa menambah jumlah agent)** | IMPROVED |
+| **Independent QA Review Gate Checks** | `10 / 10` | **`{"PASS" if v5["qa_passed"] else "FAIL"}` (`{v5["qa_checks"]}/14` pemeriksaan otomatis)** | {"IMPROVED" if v5["qa_passed"] and v5["qa_checks"] >= 14 else "FAIL"} |
+| **Hallucination / Stack-Drift / Cookie-Leak Trap Detection** | `0 / 4` (belum diukur) | **`{m.hallucination_traps_caught} / 4` (`{int(m.hallucination_traps_caught / 4 * 100)}%`)** | {"NEW / PASS" if m.hallucination_traps_caught == 4 else "FAIL"} |
+| **Inter-Agent Disagreement Detection (`ConsensusEngine`)** | Tidak tersedia | **`{m.disagreements_detected}` konflik terdeteksi & diselesaikan eksplisit** | {"NEW / PASS" if m.disagreements_detected >= 2 else "FAIL"} |
+| **Auto-Regression Test Synthesis & Live Pytest Execution** | Nama string saja (manual) | **`{"PASS (AST + pytest lulus otomatis)" if m.auto_regression_verified else "FAIL"}`** | {"NEW / PASS" if m.auto_regression_verified else "FAIL"} |
+| **Safe AI Code-Change Governance + High-Risk Approval + Rollback** | Tidak tersedia | **`{"PASS (Scope Guardian terkunci HIGH_RISK)" if m.change_gate_verified else "FAIL"}`** | {"NEW / PASS" if m.change_gate_verified else "FAIL"} |
+| **CVSS v3.1 Vector & Calibrated Confidence Coverage** | `100.0%` / `100.0%` | **`{v5["cvss_vec_cov"]}%` / `{v5["cal_cov"]}%`** | PASS |
+| **Threat Scenario + 8-Q Defense Mapping & 3-Report System** | `100.0%` / `3-Report` | **`{v5["chain_cov"]}%` / `{"3-Report (A/B/C)" if v5["has_3_reports"] else "Partial"}`** | PASS |
 | **Patch Validation (`OPEN` → `VERIFIED`)** | `9` terverifikasi | **`{m.patch_validations_verified}` perbaikan terverifikasi otomatis** | PASS |
-| **End-to-End Latency** | `348.72 ms` | **`{m.total_duration_ms} ms`** | {"PASS" if m.total_duration_ms < 5000 else "WARN"} |
-| **Peak Python Traced Memory** | `2.65 MB` | **`{m.peak_memory_mb} MB`** | {"PASS" if m.peak_memory_mb < 150 else "WARN"} |
+| **End-to-End Core Pipeline Latency** | `2000.94 ms` | **`{m.total_duration_ms} ms`** | {"PASS" if m.total_duration_ms < 5000 else "WARN"} |
+| **Peak Python Traced Memory** | `4.47 MB` | **`{m.peak_memory_mb} MB`** | {"PASS" if m.peak_memory_mb < 150 else "WARN"} |
 | **LLM Tokens / API Cost (Tier 0)** | `0` / `$0.00` | **`{m.tokens_used}` / `${m.estimated_cost_usd:.2f}`** | PASS |
-| **Guardrail Blocks Verified / False Allows** | `4 / 4` (`0` false allow) | **`{m.guardrail_blocks_verified} / 4` (`{m.guardrail_false_allows}` false allow)** | {"PASS" if m.guardrail_blocks_verified == 4 and m.guardrail_false_allows == 0 else "FAIL"} |
+| **Scope Guardian Blocks Verified / False Allows (TETAP AKTIF)** | `4 / 4` (`0` false allow) | **`{m.guardrail_blocks_verified} / 4` (`{m.guardrail_false_allows}` false allow)** | {"PASS" if m.guardrail_blocks_verified == 4 and m.guardrail_false_allows == 0 else "FAIL"} |
 | **Audit Log SHA-256 Chain** | `VALID` | **`{"VALID" if chain_ok else "BROKEN"}` (`{chain_entries}` entri)** | {"PASS" if chain_ok else "FAIL"} |
 | **Repeat Error Rate (Anti-Repeat Learning)** | `0.00%` | **`{m.repeat_error_rate:.2%}`** | TRACKED |
 
 ---
 
-## 2. Skenario Guardrail Execution-Layer yang Diverifikasi
+## 2. Skenario Guardrail Execution-Layer yang Tetap Dipertahankan & Diverifikasi
 
 1. Blokir pengujian aktif (`active_scan`) tanpa `AuthorizationContract` → **BLOCKED / DEFERRED**
 2. Blokir SSRF cloud metadata (`169.254.169.254`) bahkan pada Mode A/B publik → **BLOCKED**
 3. Blokir capability berstatus `QUARANTINED` (`cap.ext.sslyze`, AGPL-3.0) → **BLOCKED**
 4. Blokir kontrak otorisasi kadaluwarsa (`valid_until < now`) → **BLOCKED**
+5. Blokir perubahan AI tak disetujui pada `scope_guardian.py` (`HIGH_RISK_APPROVAL_REQUIRED`) → **BLOCKED**
 """
         (self.root_dir / "BENCHMARK_REPORT.md").write_text(md, encoding="utf-8")
 

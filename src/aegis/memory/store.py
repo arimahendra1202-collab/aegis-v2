@@ -9,13 +9,16 @@ import math
 import re
 import sqlite3
 import struct
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from aegis.models import BenchmarkMetrics, ReflectionRecord
+from aegis.models import BenchmarkMetrics, EpistemicStatus, ReflectionRecord
 
 VALID_LAYERS = frozenset({"short_term", "long_term", "episodic", "semantic", "procedural"})
+VALID_EPISTEMIC = frozenset(s.value for s in EpistemicStatus)
 EMBEDDING_DIM = 128
 TOKEN_RE = re.compile(r"[a-z0-9_.-]{2,}")
 
@@ -59,7 +62,8 @@ class AegisMemoryStore:
         self.vec_enabled = False
         self._init_schema()
 
-    def _connect(self) -> sqlite3.Connection:
+    @contextmanager
+    def _connect(self) -> Iterator[sqlite3.Connection]:
         conn = sqlite3.connect(self.db_path)
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA journal_mode=WAL;")
@@ -73,7 +77,14 @@ class AegisMemoryStore:
             self.vec_enabled = True
         except Exception:
             self.vec_enabled = False
-        return conn
+        try:
+            yield conn
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            conn.close()
 
     def _init_schema(self) -> None:
         with self._connect() as conn:
@@ -88,6 +99,10 @@ class AegisMemoryStore:
                     source TEXT NOT NULL,
                     version INTEGER NOT NULL DEFAULT 1,
                     confidence REAL NOT NULL DEFAULT 0.8,
+                    epistemic_status TEXT NOT NULL DEFAULT 'VERIFIED_FACT',
+                    provenance TEXT NOT NULL DEFAULT '',
+                    evidence_hash TEXT NOT NULL DEFAULT '',
+                    verified_by TEXT NOT NULL DEFAULT '',
                     tags_json TEXT NOT NULL DEFAULT '[]',
                     created_at TEXT NOT NULL,
                     updated_at TEXT NOT NULL,
@@ -154,6 +169,24 @@ class AegisMemoryStore:
                     );
                     """
                 )
+            self._migrate_epistemic_columns(conn)
+
+    @staticmethod
+    def _migrate_epistemic_columns(conn: sqlite3.Connection) -> None:
+        """Backward-compatible schema migration for existing SQLite memory databases."""
+        cols = {
+            row["name"]
+            for row in conn.execute("PRAGMA table_info(memory_entries)").fetchall()
+        }
+        additions = {
+            "epistemic_status": "TEXT NOT NULL DEFAULT 'VERIFIED_FACT'",
+            "provenance": "TEXT NOT NULL DEFAULT ''",
+            "evidence_hash": "TEXT NOT NULL DEFAULT ''",
+            "verified_by": "TEXT NOT NULL DEFAULT ''",
+        }
+        for col, ddl in additions.items():
+            if col not in cols:
+                conn.execute(f"ALTER TABLE memory_entries ADD COLUMN {col} {ddl}")
 
     def _upsert_vector(self, conn: sqlite3.Connection, row_id: int, text: str) -> None:
         if not self.vec_enabled:
@@ -172,12 +205,24 @@ class AegisMemoryStore:
         source: str,
         *,
         confidence: float = 0.85,
+        epistemic_status: EpistemicStatus | str = EpistemicStatus.VERIFIED_FACT,
+        provenance: str = "",
+        evidence_hash: str = "",
+        verified_by: str = "",
         tags: list[str] | None = None,
     ) -> int:
         if layer not in VALID_LAYERS:
             raise ValueError(f"Invalid memory layer: {layer!r}")
+        ep_val = (
+            epistemic_status.value
+            if isinstance(epistemic_status, EpistemicStatus)
+            else str(epistemic_status)
+        )
+        if ep_val not in VALID_EPISTEMIC:
+            raise ValueError(f"Invalid epistemic_status: {ep_val!r}")
         now = datetime.now(UTC).isoformat()
         digest = hashlib.sha256(f"{topic}::{content}".encode()).hexdigest()
+        ev_hash = evidence_hash or hashlib.sha256(f"{source}::{content}".encode()).hexdigest()[:16]
         tags_json = json.dumps(tags or [], ensure_ascii=False)
         embed_text = f"{topic} {content} {' '.join(tags or [])}"
         with self._connect() as conn:
@@ -190,24 +235,93 @@ class AegisMemoryStore:
                 conn.execute(
                     """
                     UPDATE memory_entries
-                    SET version = ?, confidence = ?, source = ?, tags_json = ?, updated_at = ?
+                    SET version = ?, confidence = ?, epistemic_status = ?, provenance = ?,
+                        evidence_hash = ?, verified_by = ?, source = ?, tags_json = ?, updated_at = ?
                     WHERE id = ?
                     """,
-                    (existing["version"] + 1, confidence, source, tags_json, now, row_id),
+                    (
+                        existing["version"] + 1,
+                        confidence,
+                        ep_val,
+                        provenance or source,
+                        ev_hash,
+                        verified_by,
+                        source,
+                        tags_json,
+                        now,
+                        row_id,
+                    ),
                 )
                 self._upsert_vector(conn, row_id, embed_text)
                 return row_id
             cur = conn.execute(
                 """
                 INSERT INTO memory_entries
-                    (layer, content_hash, topic, content, source, version, confidence, tags_json, created_at, updated_at)
-                VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?, ?)
+                    (layer, content_hash, topic, content, source, version, confidence,
+                     epistemic_status, provenance, evidence_hash, verified_by, tags_json, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
-                (layer, digest, topic, content, source, confidence, tags_json, now, now),
+                (
+                    layer,
+                    digest,
+                    topic,
+                    content,
+                    source,
+                    confidence,
+                    ep_val,
+                    provenance or source,
+                    ev_hash,
+                    verified_by,
+                    tags_json,
+                    now,
+                    now,
+                ),
             )
             row_id = int(cur.lastrowid or 0)
             self._upsert_vector(conn, row_id, embed_text)
             return row_id
+
+    def promote_epistemic_status(
+        self,
+        entry_id: int,
+        new_status: EpistemicStatus,
+        *,
+        verified_by: str,
+        evidence_hash: str = "",
+        confidence: float | None = None,
+    ) -> bool:
+        """Promotes or demotes a memory entry's epistemic classification with audit provenance."""
+        now = datetime.now(UTC).isoformat()
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT id, version, confidence, evidence_hash FROM memory_entries WHERE id = ?",
+                (entry_id,),
+            ).fetchone()
+            if not row:
+                return False
+            new_conf = confidence if confidence is not None else float(row["confidence"])
+            if new_status == EpistemicStatus.CONFIRMED_ERROR:
+                new_conf = min(new_conf, 0.25)
+            elif new_status == EpistemicStatus.VERIFIED_FACT:
+                new_conf = max(new_conf, 0.90)
+            conn.execute(
+                """
+                UPDATE memory_entries
+                SET epistemic_status = ?, verified_by = ?, evidence_hash = ?,
+                    confidence = ?, version = ?, updated_at = ?
+                WHERE id = ?
+                """,
+                (
+                    new_status.value,
+                    verified_by,
+                    evidence_hash or str(row["evidence_hash"]),
+                    new_conf,
+                    int(row["version"]) + 1,
+                    now,
+                    entry_id,
+                ),
+            )
+            return True
 
     def search(
         self,
@@ -216,6 +330,8 @@ class AegisMemoryStore:
         layer: str | None = None,
         limit: int = 10,
         mode: str = "hybrid",
+        epistemic_statuses: list[str] | None = None,
+        verified_only: bool = False,
     ) -> list[dict[str, Any]]:
         safe_q = " ".join(tok for tok in query.replace('"', " ").split() if tok)
         if not safe_q:
@@ -290,13 +406,73 @@ class AegisMemoryStore:
                 by_id[rid]["vector_distance"] = row["vector_distance"]
             scores[rid] = scores.get(rid, 0.0) + 1.0 / (25 + rank)
 
-        ordered_ids = sorted(scores, key=lambda i: scores[i], reverse=True)[:limit]
+        allowed_ep: set[str] | None = None
+        if verified_only:
+            allowed_ep = {EpistemicStatus.VERIFIED_FACT.value}
+        elif epistemic_statuses:
+            allowed_ep = {str(s) for s in epistemic_statuses}
+
+        ordered_ids = sorted(scores, key=lambda i: scores[i], reverse=True)
         results = []
         for rid in ordered_ids:
             entry = dict(by_id[rid])
+            if allowed_ep is not None and entry.get("epistemic_status", "VERIFIED_FACT") not in allowed_ep:
+                continue
             entry["rrf_score"] = round(scores[rid], 5)
             results.append(entry)
+            if len(results) >= limit:
+                break
         return results
+
+    def recall_for_agent(
+        self, agent_id: str, query: str, *, limit: int = 4
+    ) -> dict[str, list[dict[str, Any]]]:
+        """Retrieves epistemically separated memory buckets BEFORE an agent acts."""
+        q = f"{agent_id} {query}".strip()
+        return {
+            "verified_facts": self.search(
+                q, limit=limit, epistemic_statuses=[EpistemicStatus.VERIFIED_FACT.value]
+            ),
+            "known_errors": self.search(
+                q, limit=limit, epistemic_statuses=[EpistemicStatus.CONFIRMED_ERROR.value]
+            ),
+            "hypotheses": self.search(
+                q,
+                limit=limit,
+                epistemic_statuses=[
+                    EpistemicStatus.HYPOTHESIS.value,
+                    EpistemicStatus.UNVERIFIED_EXTERNAL.value,
+                ],
+            ),
+        }
+
+    def list_open_errors(self, limit: int = 20) -> list[dict[str, Any]]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT * FROM error_tracking
+                WHERE resolution_status != 'RESOLVED'
+                ORDER BY recurrence_count DESC, last_seen DESC
+                LIMIT ?
+                """,
+                (limit,),
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+    def mark_error_regression_verified(
+        self, error_signature: str, regression_test_path: str
+    ) -> bool:
+        now = datetime.now(UTC).isoformat()
+        with self._connect() as conn:
+            cur = conn.execute(
+                """
+                UPDATE error_tracking
+                SET regression_test = ?, resolution_status = 'RESOLVED', last_seen = ?
+                WHERE error_signature = ?
+                """,
+                (regression_test_path, now, error_signature),
+            )
+            return cur.rowcount > 0
 
     def record_reflection(self, record: ReflectionRecord) -> int:
         with self._connect() as conn:
@@ -325,7 +501,14 @@ class AegisMemoryStore:
             topic=f"reflection:{record.agent_id}:{record.error_classification or 'ok'}",
             content=record.lesson_learned,
             source=f"agent:{record.agent_id}",
-            confidence=0.9,
+            confidence=0.9 if record.outcome == "SUCCESS" else 0.35,
+            epistemic_status=(
+                EpistemicStatus.VERIFIED_FACT
+                if record.outcome == "SUCCESS"
+                else EpistemicStatus.CONFIRMED_ERROR
+            ),
+            provenance=f"task:{record.task_id}",
+            verified_by=record.agent_id,
             tags=[record.agent_id, record.outcome],
         )
         if record.outcome != "SUCCESS":
@@ -452,12 +635,19 @@ class AegisMemoryStore:
                     "SELECT layer, COUNT(*) AS cnt FROM memory_entries GROUP BY layer"
                 ).fetchall()
             }
+            ep_counts = {
+                row["epistemic_status"]: row["cnt"]
+                for row in conn.execute(
+                    "SELECT epistemic_status, COUNT(*) AS cnt FROM memory_entries GROUP BY epistemic_status"
+                ).fetchall()
+            }
             lessons = conn.execute("SELECT COUNT(*) AS cnt FROM lessons_learned").fetchone()["cnt"]
             benches = conn.execute("SELECT COUNT(*) AS cnt FROM benchmark_runs").fetchone()["cnt"]
         return {
             "db_path": str(self.db_path),
             "vec_enabled": self.vec_enabled,
             "layers": counts,
+            "epistemic_breakdown": ep_counts,
             "lessons_learned": lessons,
             "benchmark_runs": benches,
         }

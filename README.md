@@ -1,9 +1,9 @@
-# PROJECT AEGIS V5
-**Autonomous Self-Improving Multi-Agent Security Intelligence, Threat Scenario, Defense Mapping & QA-Gated Reporting Platform**
+# PROJECT AEGIS V6
+**Autonomous Continuous Intelligence, Epistemic Memory, Multi-Agent Consensus & Verified Self-Evolution Security Platform**
 
 > **RESEARCH FIRST · DISCOVER FIRST · REUSE FIRST · ADAPT FIRST · BUILD LAST RESORT · CONTINUOUSLY LEARN**
 
-AEGIS V5 (`v0.5.0`) adalah platform intelijen dan audit keamanan multi-agent yang dirancang dengan filosofi **reuse-first**, **hemat resource** (dioptimalkan untuk Windows 11, 15,4 GB RAM, tanpa GPU diskret), dan **keamanan berbasis execution-layer** untuk analisis website pasif (Mode A/B otomatis tanpa kontrak pentest) serta audit aktif & source code terotorisasi (Mode C/D).
+AEGIS V6 (`v0.6.0`) adalah platform intelijen dan audit keamanan defensif multi-agent dengan filosofi **reuse-first**, **hemat resource** (dioptimalkan untuk Windows 11, 15,4 GB RAM, tanpa GPU diskret), **execution-layer Scope Guardian yang selalu aktif**, memori epistemik persisten, deteksi konflik/halusinasi antar-agent, sintesis regression test otomatis, dan tata kelola perubahan kode aman.
 
 ---
 

@@ -1,6 +1,20 @@
-# CHANGELOG — AEGIS V5
+# CHANGELOG — AEGIS V6
 
 Format mengacu pada [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) dan [Semantic Versioning](https://semver.org/).
+
+## [0.6.0] — 2026-11-26 (AEGIS V6 — Continuous Intelligence, Epistemic Memory, Consensus, Auto-Regression & Safe Evolution)
+
+### Added
+- **Persistent Epistemic Memory Governance (`src/aegis/memory/store.py`):** Menambahkan `EpistemicStatus` (`VERIFIED_FACT`, `HYPOTHESIS`, `CONFIRMED_ERROR`, `UNVERIFIED_EXTERNAL`, `SUPERSEDED`), `provenance`, `evidence_hash`, `verified_by`, migrasi skema otomatis tanpa kehilangan data lama, `promote_epistemic_status()`, `search(..., verified_only=True)`, serta `recall_for_agent()`.
+- **Bounded Agentic Loop di Seluruh 16 Agent (`src/aegis/agents/base.py`):** Meningkatkan `BaseAgent.run()` menjadi siklus **Epistemic Recall → Execute → Self-Evaluate → Bounded Refinement (maks 2 pass) → Reflect**, tanpa menambah jumlah agent (tetap optimal di 16 agent).
+- **Automated Regression Test Synthesizer (`src/aegis/intelligence/regression_gen.py`, CLI `aegis synthesize-regression`):** Mengubah error yang tercatat di SQLite `error_tracking` / refleksi menjadi file `pytest` tervalidasi AST yang dieksekusi otomatis untuk mencegah bug berulang.
+- **Multi-Agent Consensus & Disagreement Engine (`src/aegis/intelligence/consensus.py`):** Mendeteksi ketidaksepakatan antar-agent (`CVSS vs Severity`, `Validation vs Evidence`, `Threat vs Finding`, `Remediation vs Tech Stack`, dan `Peer Disagreement`) serta menandai konflik High/Critical untuk tinjauan manusia.
+- **14-Check Independent Report QA Gate (`src/aegis/intelligence/report_qa.py`):** Menambahkan 4 gerbang baru: `QA-11-CVSS-SEVERITY-ALIGNMENT`, `QA-12-HALLUCINATION-STACK-DRIFT`, `QA-13-RAW-COOKIE-BLOB-GUARD`, dan `QA-14-AGENT-DISAGREEMENT-CHECK`.
+- **Safe AI Code-Change Governance Engine (`src/aegis/governance/change_gate.py`, CLI `aegis change-check`):** Mengklasifikasikan risiko perubahan kode AI (`LOW_RISK`, `MEDIUM_RISK`, `HIGH_RISK_APPROVAL_REQUIRED`), **melindungi `scope_guardian.py` / `sanitizer.py` / `SECURITY_POLICY.md` dari perubahan tanpa persetujuan manusia**, memvalidasi Git/AST/pytest, serta menghasilkan perintah rollback deterministik.
+- **V6 Continuous Intelligence Benchmark (`src/aegis/orchestration/engine.py`, `BENCHMARK_REPORT.md`):** Mengukur secara objektif perbandingan V5 (`v0.5.0`) vs V6 (`v0.6.0`) pada pemisahan memori epistemik, deteksi 4 jebakan halusinasi/overclaim/cookie-leak, deteksi konflik antar-agent, eksekusi live auto-regression test, Safe Change Gate, dan 4/4 blokir Scope Guardian yang tetap aktif.
+
+### Security & Governance Preserved
+- `AuthorizationScopeGuardian` tetap dipertahankan penuh di lapisan eksekusi (Mode A+B pasif non-blocking; Mode C aktif, SSRF/cloud-metadata, Kill Switch, rate limit, dan larangan ekspansi cakupan otomatis ke website eksternal tanpa otorisasi tetap ditegakkan).
 
 ## [0.5.0] — 2026-11-26 (AEGIS V5 — Threat Scenario, Defense Mapping, Context-Aware Remediation, QA Gate & 3-Report System)
 

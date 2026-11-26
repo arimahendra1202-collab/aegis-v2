@@ -531,6 +531,88 @@ def apply_ai_overlay(
     )
 
 
+@app.command("change-check")
+def change_check(
+    files: Annotated[list[str], typer.Argument(help="Daftar path file yang akan divalidasi oleh SafeChangeGovernanceEngine.")],
+    approved: Annotated[bool, typer.Option("--approved", help="Persetujuan manusia eksplisit untuk perubahan HIGH_RISK.")] = False,
+    run_tests: Annotated[bool, typer.Option("--run-tests", help="Jalankan pytest otomatis pada perubahan.")] = False,
+) -> None:
+    """Validasi keamanan perubahan kode AI (risk tier, isolasi Git, AST, persetujuan HIGH_RISK, & rollback)."""
+    from aegis.governance.change_gate import SafeChangeGovernanceEngine
+
+    rep = SafeChangeGovernanceEngine(Path.cwd()).evaluate_change(
+        files, approval_granted=approved, run_tests=run_tests
+    )
+    style = "green" if rep.allowed_to_commit else "red"
+    console.print(
+        Panel.fit(
+            f"Change ID   : [bold]{rep.change_id}[/bold]\n"
+            f"Risk Tier   : [yellow]{rep.risk_tier.value}[/yellow]\n"
+            f"Approval Req: {rep.requires_human_approval} (granted={rep.approval_granted})\n"
+            f"VCS Isolated: {rep.isolation_verified} | Validation: {rep.validation_passed}\n"
+            f"Decision    : [{style}]{'ALLOWED' if rep.allowed_to_commit else 'BLOCKED'}[/{style}]\n"
+            f"Rollback    : [dim]{rep.rollback_command}[/dim]\n"
+            f"Details     :\n- " + "\n- ".join(rep.validation_details),
+            title="AEGIS V6 Safe AI Change Governance",
+        )
+    )
+    if not rep.allowed_to_commit:
+        raise typer.Exit(code=1)
+
+
+@app.command("synthesize-regression")
+def synthesize_regression(
+    error_class: Annotated[str, typer.Option("--error-class", help="Klasifikasi error (mis. QA-02-STACK-ALIGNMENT).")] = "",
+    root_cause: Annotated[str, typer.Option("--root-cause", help="Deskripsi akar masalah.")] = "",
+    output_dir: Annotated[Path, typer.Option("--output-dir", "-o")] = Path("tests/generated_regressions"),
+    run_pytest: Annotated[bool, typer.Option("--run/--no-run", help="Langsung eksekusi pytest pada test hasil sintesis.")] = True,
+) -> None:
+    """Sintesis & verifikasi pytest regression test otomatis dari error terbuka di SQLite memory atau argumen."""
+    from aegis.intelligence.regression_gen import AutoRegressionTestSynthesizer
+
+    orch = AegisOrchestrator()
+    synth = AutoRegressionTestSynthesizer()
+    artifacts = []
+    if error_class:
+        artifacts.append(
+            synth.synthesize(
+                error_classification=error_class,
+                root_cause=root_cause or error_class,
+                output_dir=output_dir,
+                run_pytest=run_pytest,
+                memory=orch.memory,
+            )
+        )
+    else:
+        for row in orch.memory.list_open_errors(limit=10):
+            artifacts.append(
+                synth.synthesize(
+                    error_classification=str(row["error_classification"]),
+                    root_cause=str(row["root_cause"]),
+                    output_dir=output_dir,
+                    error_signature=str(row["error_signature"]),
+                    run_pytest=run_pytest,
+                    memory=orch.memory,
+                )
+            )
+    if not artifacts:
+        console.print("[green]Tidak ada error terbuka di SQLite memory yang memerlukan sintesis regression test.[/green]")
+        return
+    tbl = Table(title=f"AEGIS V6 Auto-Synthesized Regression Tests ({len(artifacts)})")
+    tbl.add_column("Test Name", style="bold")
+    tbl.add_column("AST")
+    tbl.add_column("Pytest")
+    tbl.add_column("File", style="dim")
+    for a in artifacts:
+        tbl.add_row(
+            a.test_name,
+            "[green]OK[/green]" if a.syntax_valid else "[red]FAIL[/red]",
+            "[green]PASS[/green]" if a.passed else ("[yellow]SKIP[/yellow]" if not a.executed else "[red]FAIL[/red]"),
+            a.file_path,
+        )
+    console.print(tbl)
+
+
 @app.command()
 def benchmark(
     no_update_md: bool = typer.Option(False, "--no-update-md", help="Jangan tulis ulang BENCHMARK_REPORT.md."),

@@ -85,3 +85,12 @@ Berkas ini dikelola secara kolaboratif oleh engineer dan `ContinuousLearningAgen
 - **Pelajaran:** Redaksi `Set-Cookie` wajib struktural untuk seluruh nama cookie, pemeriksaan RFC 9116 `security.txt` wajib menolak HTML & memverifikasi `Contact:`, serta korelasi cookie harus membedakan cookie infrastruktur vs autentikasi.
 - **Perbaikan Diterapkan:** Redaksi struktural seluruh `Set-Cookie` + pengukuran `duration_ms` real + guard soft-200 `security.txt` di `src/aegis/auditors/deep_website.py`, kalibrasi `CORR-01-CSP-COOKIE` di `src/aegis/intelligence/correlation.py`, serta pembedaan narasi DMARC `missing` vs `p=none` di `src/aegis/intelligence/business_explainer.py`.
 - **Test Case Terkait:** `tests/test_v5_intelligence_qa_and_reports.py`
+
+## LL-010 — Continuous Intelligence Membutuhkan Memori Epistemik, Deteksi Konflik Antar-Agent, Auto-Regression & Governance Perubahan Kode
+- **Tanggal:** 2026-11-26
+- **Kategori:** `CONTINUOUS_INTELLIGENCE_AND_SELF_EVOLUTION`
+- **Observasi:** Audit mendalam terhadap AEGIS V5 menunjukkan 5 celah pembelajaran sejati: (1) memori SQLite belum memisahkan fakta terverifikasi dari hipotesis/kesalahan (`epistemic_status`), (2) `BaseAgent` bersifat satu-kali jalan tanpa recall memori & self-evaluation loop, (3) `proposed_test_case` hanya teks tanpa sintesis & eksekusi `pytest` otomatis, (4) belum ada engine formal untuk mendeteksi ketidaksepakatan antar-agent & halusinasi lintas-stack, dan (5) belum ada gerbang tata kelola perubahan kode AI berjenjang risiko + rollback.
+- **Akar Penyebab:** Fokus V2–V5 masih pada kapabilitas deteksi, pelaporan, dan QA pasca-eksekusi, belum pada siklus pembelajaran epistemik dan tata kelola self-evolution tertutup.
+- **Pelajaran:** Pembelajaran berkelanjutan yang dapat dipercaya wajib memisahkan status epistemik memori, menguji ulang setiap kelas kesalahan via regression test otomatis, menampakkan konflik antar-agent secara eksplisit, dan mengunci komponen keamanan kritis (`scope_guardian.py`) dengan persetujuan manusia wajib.
+- **Perbaikan Diterapkan:** Diimplementasikan Epistemic Memory Governance (`store.py`), Bounded Agentic Loop (`base.py`), `AutoRegressionTestSynthesizer` (`regression_gen.py`), `MultiAgentConsensusEngine` (`consensus.py`), 14-Check QA Gate (`report_qa.py`), dan `SafeChangeGovernanceEngine` (`change_gate.py`) dengan verifikasi benchmark V5 vs V6.
+- **Test Case Terkait:** `tests/test_v6_continuous_intelligence.py`

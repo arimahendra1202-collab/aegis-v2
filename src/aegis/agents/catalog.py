@@ -659,22 +659,42 @@ class ContinuousLearningAgent(BaseAgent):
     role = "Continuous Learning Agent"
     permissions = ("write_memory_lessons", "propose_tests")
     preferred_tier = ModelTier.TIER_0_DETERMINISTIC
-    success_criteria = "Menyimpan refleksi terstruktur ke SQLite memory & mengusulkan test case saat gagal."
+    success_criteria = "Menyimpan refleksi epistemik ke SQLite memory & menyintesis regression test otomatis saat terjadi kegagalan."
 
     def execute(self, ctx: AgentContext, task: AgentTask) -> AgentResult:
+        from aegis.intelligence.regression_gen import AutoRegressionTestSynthesizer
+
         records = task.payload.get("reflections") or []
         stored = 0
+        synthesized: list[dict[str, Any]] = []
+        auto_synth = bool(task.payload.get("auto_synthesize_regressions", False))
+        reg_dir = Path(str(task.payload.get("regression_output_dir") or (ctx.registry.root_dir / "tests" / "generated_regressions")))
+        synth_engine = AutoRegressionTestSynthesizer() if auto_synth else None
+
         for rec in records:
             row_id = ctx.memory.record_reflection(rec)
             if row_id:
                 stored += 1
+            if synth_engine is not None and getattr(rec, "outcome", "SUCCESS") != "SUCCESS":
+                art = synth_engine.synthesize(
+                    error_classification=getattr(rec, "error_classification", None) or "AGENT_ERROR",
+                    root_cause=getattr(rec, "root_cause", None) or getattr(rec, "lesson_learned", "Unknown"),
+                    output_dir=reg_dir,
+                    run_pytest=bool(task.payload.get("run_synthesized_pytest", True)),
+                    memory=ctx.memory,
+                )
+                synthesized.append(art.model_dump(mode="json"))
+
         return AgentResult(
             agent_id=self.agent_id,
             role=self.role,
             task_id=task.task_id,
             success=True,
-            summary=f"{stored} refleksi & pelajaran tersimpan ke persistent memory.",
-            data={"stored_reflections": stored},
+            summary=(
+                f"{stored} refleksi epistemik tersimpan ke persistent memory"
+                + (f" ({len(synthesized)} regression test disintesis)." if synthesized else ".")
+            ),
+            data={"stored_reflections": stored, "synthesized_regressions": synthesized},
         )
 
 
@@ -683,22 +703,46 @@ class ContinuousUpgradeAgent(BaseAgent):
     role = "Continuous Upgrade Agent"
     permissions = ("read_registry", "write_upgrade_proposal")
     preferred_tier = ModelTier.TIER_0_DETERMINISTIC
-    success_criteria = "Membandingkan kandidat vs registry aktif; tidak pernah mengganti produksi otomatis."
+    success_criteria = "Membandingkan kandidat vs registry & menegakkan Safe AI Code-Change Governance sebelum perubahan kode."
 
     def execute(self, ctx: AgentContext, task: AgentTask) -> AgentResult:
+        from aegis.governance.change_gate import SafeChangeGovernanceEngine
+
         caps = ctx.registry.list_capabilities()
         pending = [
             c["capability_id"]
             for c in caps
             if c.get("integration_status") in {"DISCOVERED", "UNDER_REVIEW", "VERIFIED"}
         ]
+        data: dict[str, Any] = {"pending_candidates": pending, "auto_deploy_production": False}
+        files_touched = list(task.payload.get("files_touched") or [])
+        if files_touched:
+            gate = SafeChangeGovernanceEngine(ctx.registry.root_dir)
+            gov = gate.evaluate_change(
+                files_touched,
+                approval_granted=bool(task.payload.get("approval_granted", False)),
+                run_tests=bool(task.payload.get("run_tests", False)),
+                test_target=task.payload.get("test_target"),
+            )
+            data["change_governance"] = gov.model_dump(mode="json")
+            return AgentResult(
+                agent_id=self.agent_id,
+                role=self.role,
+                task_id=task.task_id,
+                success=gov.allowed_to_commit,
+                summary=(
+                    f"Change Governance [{gov.risk_tier.value}]: "
+                    f"{'ALLOWED' if gov.allowed_to_commit else 'BLOCKED'} ({len(files_touched)} file)."
+                ),
+                data=data,
+            )
         return AgentResult(
             agent_id=self.agent_id,
             role=self.role,
             task_id=task.task_id,
             success=True,
             summary=f"Teridentifikasi {len(pending)} kandidat upgrade/integrasi menunggu uji sandbox.",
-            data={"pending_candidates": pending, "auto_deploy_production": False},
+            data=data,
         )
 
 
@@ -707,10 +751,11 @@ class ProfessionalReportingAgent(BaseAgent):
     role = "Professional Reporting Agent"
     permissions = ("read_findings", "write_reports")
     preferred_tier = ModelTier.TIER_0_DETERMINISTIC
-    success_criteria = "Menghasilkan 3-Report System V5 (Business Owner, Technical, Internal AI) yang lolos 10-check QA Gate."
+    success_criteria = "Menghasilkan 3-Report System V6 (Business Owner, Technical, Internal AI) yang lolos 14-check QA Gate."
 
     def execute(self, ctx: AgentContext, task: AgentTask) -> AgentResult:
         from aegis.models import (
+            ConsensusReport,
             DeferredAction,
             PatchValidationResult,
             RiskCorrelation,
@@ -746,6 +791,8 @@ class ProfessionalReportingAgent(BaseAgent):
             c if isinstance(c, SecurityCoverageItem) else SecurityCoverageItem.model_validate(c)
             for c in (task.payload.get("coverage_matrix") or [])
         ]
+        raw_cons = task.payload.get("consensus_report")
+        consensus = ConsensusReport.model_validate(raw_cons) if raw_cons else None
         out_dir = Path(str(task.payload.get("output_dir") or (ctx.registry.root_dir / "reports")))
         scope_summary = str(
             task.payload.get("scope_summary")
@@ -768,6 +815,7 @@ class ProfessionalReportingAgent(BaseAgent):
             deferred_actions=deferred,
             patch_validations=patch_vals,
             coverage_matrix=coverage,
+            consensus_report=consensus,
             modes_used=task.payload.get("modes_used"),
             agent_telemetry=task.payload.get("agent_telemetry"),
             memory_stats=task.payload.get("memory_stats") or ctx.memory.stats(),

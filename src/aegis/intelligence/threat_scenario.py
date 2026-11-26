@@ -126,7 +126,7 @@ class ThreatScenarioDefenseEngine:
                             why_possible="Tidak ada pembatasan `script-src` & `connect-src` pada CSP serta sanitasi input/output teruji.",
                             stopping_control="Output encoding framework + CSP `script-src`/`connect-src` ketat + cookie `HttpOnly`.",
                             system_component_to_fix="Frontend Template & Konfigurasi Header Hosting",
-                            recommended_action="Hindari `dangerouslySetInnerHTML`, kunci cookie sesi dengan `HttpOnly`, dan enforce CSP.",
+                            recommended_action="Gunakan output encoding bawaan framework (hindari penyisipan HTML mentah tak tersanitasi), kunci cookie sesi dengan `HttpOnly`, dan enforce CSP.",
                             owner_role="Frontend / Security Engineer",
                             verification_method="Verifikasi DevTools Console bebas error CSP dan header `Content-Security-Policy` aktif.",
                             regression_prevention="SAST otomatis + integration test header keamanan di CI/CD.",

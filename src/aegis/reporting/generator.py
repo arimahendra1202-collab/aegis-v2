@@ -30,6 +30,7 @@ from aegis.intelligence.report_qa import ReportQualityAssuranceGate
 from aegis.models import (
     AegisFinding,
     AuthorizationContract,
+    ConsensusReport,
     DeferredAction,
     PatchValidationResult,
     ReportQaResult,
@@ -567,6 +568,7 @@ class ReportGenerator:
         patch_validations: list[PatchValidationResult] | None = None,
         modes_used: list[str] | None = None,
         coverage_matrix: list[SecurityCoverageItem] | None = None,
+        consensus_report: ConsensusReport | None = None,
         qa_result: ReportQaResult | None = None,
         agent_telemetry: list[dict[str, Any]] | None = None,
         host_ai_meta: dict[str, Any] | None = None,
@@ -664,6 +666,7 @@ class ReportGenerator:
             "deferred_actions": deferred_actions or [],
             "patch_validations": patch_validations or [],
             "coverage_matrix": cov,
+            "consensus_report": consensus_report,
             "qa_result": qa_result,
             "posture_svg": posture_svg,
             "threat_svgs": threat_svgs,
@@ -1079,7 +1082,7 @@ class ReportGenerator:
     ) -> str:
         ctx = self._prepare_context(contract, findings, scope_summary, **kwargs)
         payload = {
-            "aegis_version": "0.5.0",
+            "aegis_version": "0.6.0",
             "engagement_id": ctx["engagement_id"],
             "client_name": ctx["client_name"],
             "authorized_by": ctx["authorized_by"],
@@ -1090,6 +1093,9 @@ class ReportGenerator:
             "business_summary": ctx["business_summary"],
             "counts": ctx["counts"],
             "qa_result": ctx["qa_result"].model_dump(mode="json") if ctx["qa_result"] else None,
+            "consensus_report": (
+                ctx["consensus_report"].model_dump(mode="json") if ctx.get("consensus_report") else None
+            ),
             "host_ai_meta": ctx.get("host_ai_meta"),
             "profile": ctx["profile"].model_dump(mode="json") if ctx["profile"] else None,
             "findings": [f.model_dump(mode="json") for f in ctx["findings"]],
@@ -1155,6 +1161,7 @@ class ReportGenerator:
             profile=profile,
             correlations=kwargs.get("correlations"),
             deferred_actions=kwargs.get("deferred_actions"),
+            consensus_report=kwargs.get("consensus_report"),
             modes_used=kwargs.get("modes_used"),
             technical_md=draft_tech_md,
             business_md=draft_biz_md,
