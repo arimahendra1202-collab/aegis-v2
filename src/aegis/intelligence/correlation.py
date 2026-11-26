@@ -96,7 +96,7 @@ class RiskCorrelationEngine:
                 )
             )
 
-        # 4. DNS SPF + DMARC Weaknesses -> Compound Brand Spoofing Surface
+        # 4. DNS SPF + DMARC Weaknesses -> Compound Brand Spoofing Surface (honest DKIM caveat!)
         spf_ids = _ids_matching(("DNS-SPF-",))
         dmarc_ids = _ids_matching(("DNS-DMARC-",))
         if spf_ids and dmarc_ids:
@@ -105,17 +105,22 @@ class RiskCorrelationEngine:
             correlations.append(
                 RiskCorrelation(
                     correlation_id="CORR-04-EMAIL-SPOOFING",
-                    title="Absen/Lemahnya SPF dan DMARC Bersamaan Membuka Risiko Spoofing Email Penuh",
+                    title="Kelemahan SPF dan DMARC Bersamaan Melemahkan Proteksi Anti-Spoofing Email",
                     related_finding_ids=combo,
                     trust_boundary="External Mail Servers <-> Brand Domain Reputation",
-                    relationship_status="PROVEN",
+                    relationship_status="EVIDENCE_CORRELATED",
                     combined_severity=Severity.MEDIUM,
                     amplification_explanation=(
-                        "Tanpa SPF maupun kebijakan DMARC yang ditegakkan, server email penerima tidak memiliki "
-                        "mekanisme standar untuk menolak email palsu yang memakai domain organisasi."
+                        "Bukti DNS mengonfirmasi masalah SPF bersamaan dengan kebijakan DMARC yang belum enforcing "
+                        "(absen atau `p=none`). Catatan kejujuran: status DKIM pada selector khusus tidak dapat "
+                        "diverifikasi tanpa sampel header email; namun tanpa penegakan DMARC (`quarantine`/`reject`), "
+                        "server penerima tidak diinstruksikan menolak email spoofing domain."
                     ),
-                    compensating_controls=["Filter anti-phishing milik penyedia email penerima (di luar kendali pemilik domain)"],
-                    mitigation_priority="P2 — Konfigurasikan SPF + DKIM + DMARC secara berurutan di DNS.",
+                    compensating_controls=[
+                        "Penandatanganan DKIM (status NOT ASSESSED secara pasif — wajib diverifikasi di panel email)",
+                        "Filter anti-phishing milik penyedia email penerima (di luar kendali pemilik domain)",
+                    ],
+                    mitigation_priority="P1/P2 — Perbaiki SPF tunggal terlebih dahulu, verifikasi DKIM, lalu tingkatkan DMARC ke p=quarantine/p=reject.",
                 )
             )
 

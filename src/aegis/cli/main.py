@@ -468,15 +468,27 @@ def analyze(
     )
     prof = out.get("website_profile") or {}
     techs = ", ".join(t["name"] for t in prof.get("tech_stack", [])) or "Tidak terdeteksi"
+    qa = out.get("qa_result") or {}
+    qa_status = "[green]PASS[/green]" if qa.get("passed") else "[red]FAIL[/red]"
+    cov = out.get("coverage_matrix") or []
+    cov_assessed = sum(1 for c in cov if c.get("status") in {"ASSESSED", "PARTIALLY_ASSESSED"})
+    # Deduplicate alias paths for cleaner CLI output
+    display_files = {
+        k: v
+        for k, v in out["report_files"].items()
+        if k not in {"executive_markdown", "executive_html", "executive_pdf"}
+    }
     console.print(
         Panel.fit(
             f"Target         : [bold]{out['target_url']}[/bold]\n"
             f"Mode Aktif     : [cyan]{', '.join(out['modes_used'])}[/cyan]\n"
             f"Tech Stack     : {techs}\n"
-            f"Temuan         : [bold]{len(out['findings'])}[/bold] | STRIDE Threats: [bold]{len(out['threats'])}[/bold] | Korelasi Risiko: [bold]{len(out['correlations'])}[/bold]\n"
+            f"Temuan         : [bold]{len(out['findings'])}[/bold] | STRIDE: [bold]{len(out['threats'])}[/bold] | Korelasi: [bold]{len(out['correlations'])}[/bold]\n"
+            f"Coverage 15-Dom: [bold]{cov_assessed}/{len(cov)}[/bold] dinilai (sisanya butuh Mode C/D)\n"
+            f"QA Review Gate : {qa_status} ({qa.get('checks_run', 10)} pemeriksaan, {len(qa.get('issues', []))} isu)\n"
             f"Ditunda/Belum  : {len(out['deferred_actions'])} bagian (Non-Blocking)\n"
-            f"Laporan Dual   :\n{json.dumps(out['report_files'], indent=2)}",
-            title="AEGIS V4 Website Intelligence Selesai",
+            f"3-Report Bundle (A Business Owner, B Technical, C Internal AI):\n{json.dumps(display_files, indent=2)}",
+            title="AEGIS V5 Website Intelligence Selesai",
         )
     )
 

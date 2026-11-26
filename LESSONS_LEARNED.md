@@ -58,3 +58,12 @@ Berkas ini dikelola secara kolaboratif oleh engineer dan `ContinuousLearningAgen
 - **Pelajaran:** Evaluasi DNS SPF wajib memeriksa duplikasi record `v=spf1` selain sintaks `+all`/`~all`/`-all`.
 - **Perbaikan Diterapkan:** Menambahkan deteksi `DNS-SPF-MULTIPLE-PERMERROR` serta fingerprinting Firebase Hosting & Hostinger di `src/aegis/auditors/passive_intel.py`, otomatis terhubung ke `CORR-04-EMAIL-SPOOFING`.
 - **Test Case Terkait:** `tests/test_v3_v4_intelligence_and_nonblocking.py::test_mode_a_dns_spf_dmarc_caa_and_infra_detection`
+
+## LL-007 — Audit Forensik Laporan V4 Menemukan 10 Cacat Kualitas → Diatasi dengan Stack-Aware Remediation, CVSS v3.1 & QA Gate 10-Poin
+- **Tanggal:** 2026-11-26
+- **Kategori:** `REPORT_QUALITY_AND_REASONING_ACCURACY`
+- **Observasi:** Evaluasi forensik terhadap laporan nyata `aegis_report_intel-kiosmarketindonesia-id.md` (V4) membuktikan 10 kekurangan konkret: (1) rekomendasi SPF menyarankan `_spf.google.com` padahal DNS aktual memakai Hostinger+Firebase, (2) rekomendasi header menyarankan `Nginx` padahal target memakai Firebase Hosting + Next.js, (3) boilerplate generik pada `CWE-16`/`CWE-200`/`CWE-1059`, (4) skor CVSS tanpa vektor CVSS v3.1, (5) confidence score tanpa rumus kalibrasi, (6) `crt.sh` gagal/timeout dicetak sebagai `0 subdomain`, (7) tautan `#kontak` memicu false positive auth surface, (8) `CORR-04-EMAIL-SPOOFING` mengklaim `PROVEN` tanpa memeriksa DKIM, (9) Executive report terlalu teknis bagi pemilik bisnis, dan (10) belum ada gerbang QA independen sebelum pengiriman laporan.
+- **Akar Penyebab:** `RemediationAgent` tidak menerima `WebsiteProfile` sehingga tidak mengetahui stack & record SPF aktual target, serta belum adanya QA gate deterministik sebelum penulisan laporan.
+- **Pelajaran:** Rekomendasi teknis wajib terikat pada `WebsiteProfile` aktual, kegagalan tool tidak boleh disamakan dengan hasil nol, dan setiap laporan wajib lolos QA Review Gate otomatis sebelum diserahkan ke klien.
+- **Perbaikan Diterapkan:** Dibangun `scoring.py` (FIRST CVSS v3.1 + kalibrasi confidence), `remediation.py` (stack-matched & merge SPF aktual), `threat_scenario.py`, `business_explainer.py`, `coverage.py` (15 domain), `visuals.py` (inline SVG/Mermaid), `report_qa.py` (10-check QA Gate), serta 3-Report System (A Business Owner, B Technical, C Internal AI).
+- **Test Case Terkait:** `tests/test_v5_intelligence_qa_and_reports.py`

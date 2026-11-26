@@ -15,11 +15,14 @@ from aegis.auditors.passive_tls import PassiveTlsInspector
 from aegis.auditors.passive_web import PassiveWebAuditor
 from aegis.auditors.supply_chain import SupplyChainAuditor
 from aegis.auditors.threat_intel import ThreatIntelEnricher
+from aegis.intelligence.business_explainer import BusinessOwnerExplanationEngine
 from aegis.intelligence.correlation import RiskCorrelationEngine
 from aegis.intelligence.patch_validator import PatchValidationEngine
 from aegis.intelligence.remediation import RemediationIntelligenceEngine
 from aegis.intelligence.root_cause import RootCauseIntelligenceEngine
+from aegis.intelligence.scoring import calibrate_finding_scoring
 from aegis.intelligence.threat_model import ThreatModelingEngine
+from aegis.intelligence.threat_scenario import ThreatScenarioDefenseEngine
 from aegis.models import (
     AegisFinding,
     AgentResult,
@@ -375,14 +378,18 @@ class SecurityAuditAgent(BaseAgent):
                     sandbox_localhost_only=sandbox_local,
                 )
                 findings.extend(intel["findings"])
+                ct_status = str(intel.get("ct_status", "NOT_RUN"))
+                ct_ok = ct_status.startswith("OK")
                 profile = profile.model_copy(
                     update={
                         "dns_records": intel["dns_records"],
                         "email_security": intel["email_security"],
-                        "ct_subdomains_count": len(intel["ct_subdomains"]),
-                        "ct_sample_subdomains": intel["ct_subdomains"][:20],
+                        "ct_subdomains_count": len(intel["ct_subdomains"]) if ct_ok else None,
+                        "ct_status": ct_status,
+                        "ct_sample_subdomains": intel["ct_subdomains"][:20] if ct_ok else [],
                         "tech_stack": list(profile.tech_stack) + list(intel["tech_hints"]),
                         "sources_consulted": list(profile.sources_consulted) + list(intel["sources"]),
+                        "tool_statuses": list(profile.tool_statuses) + list(intel.get("tool_statuses") or []),
                         "limitations": list(profile.limitations) + list(intel["limitations"]),
                     }
                 )
@@ -513,7 +520,10 @@ class RootCauseAnalysisAgent(BaseAgent):
         # 3. Cross-Finding Risk Correlation Engine
         enriched, correlations = RiskCorrelationEngine().correlate(enriched)
 
-        # 4. STRIDE & OWASP Threat Modeling Engine
+        # 4. Deterministic FIRST CVSS v3.1 Vector & Confidence Calibration
+        enriched = [calibrate_finding_scoring(f) for f in enriched]
+
+        # 5. STRIDE & OWASP Threat Modeling Engine
         threats = ThreatModelingEngine().generate(enriched, profile=profile)
 
         return AgentResult(
@@ -522,7 +532,7 @@ class RootCauseAnalysisAgent(BaseAgent):
             task_id=task.task_id,
             success=True,
             summary=(
-                f"V4 Intelligence selesai: {len(enriched)} temuan dianalisis, "
+                f"V5 Intelligence selesai: {len(enriched)} temuan dianalisis & dikalibrasi, "
                 f"{len(threats)} skenario STRIDE, {len(correlations)} korelasi risiko."
             ),
             data={
@@ -545,7 +555,17 @@ class RemediationAgent(BaseAgent):
             item if isinstance(item, AegisFinding) else AegisFinding.model_validate(item)
             for item in (task.payload.get("findings") or [])
         ]
-        enriched = RemediationIntelligenceEngine().enrich(items)
+        raw_profile = task.payload.get("website_profile")
+        profile = WebsiteProfile.model_validate(raw_profile) if raw_profile else None
+
+        # 1. Context-Aware Stack & Vendor Remediation (Firebase/Next.js/Nginx/Apache/Cloudflare/Actual SPF)
+        enriched = RemediationIntelligenceEngine().enrich(items, profile=profile)
+        # 2. V5 Threat Scenario Intelligence & Paired 8-Question Defense Mapping
+        enriched = ThreatScenarioDefenseEngine().enrich(enriched)
+        # 3. V5 Plain-Indonesian Business Owner Explanation & Everyday Analogies
+        enriched = BusinessOwnerExplanationEngine().enrich(enriched)
+        # 4. Ensure FIRST CVSS v3.1 vector + Confidence Calibration are finalized
+        enriched = [calibrate_finding_scoring(f) for f in enriched]
 
         patch_validations = []
         if "after_findings" in task.payload:
@@ -687,13 +707,14 @@ class ProfessionalReportingAgent(BaseAgent):
     role = "Professional Reporting Agent"
     permissions = ("read_findings", "write_reports")
     preferred_tier = ModelTier.TIER_0_DETERMINISTIC
-    success_criteria = "Menghasilkan Executive & Technical Report (22 atribut V4) dalam MD, JSON, HTML, dan PDF."
+    success_criteria = "Menghasilkan 3-Report System V5 (Business Owner, Technical, Internal AI) yang lolos 10-check QA Gate."
 
     def execute(self, ctx: AgentContext, task: AgentTask) -> AgentResult:
         from aegis.models import (
             DeferredAction,
             PatchValidationResult,
             RiskCorrelation,
+            SecurityCoverageItem,
             ThreatScenario,
         )
 
@@ -721,6 +742,10 @@ class ProfessionalReportingAgent(BaseAgent):
             p if isinstance(p, PatchValidationResult) else PatchValidationResult.model_validate(p)
             for p in (task.payload.get("patch_validations") or [])
         ]
+        coverage = [
+            c if isinstance(c, SecurityCoverageItem) else SecurityCoverageItem.model_validate(c)
+            for c in (task.payload.get("coverage_matrix") or [])
+        ]
         out_dir = Path(str(task.payload.get("output_dir") or (ctx.registry.root_dir / "reports")))
         scope_summary = str(
             task.payload.get("scope_summary")
@@ -728,6 +753,7 @@ class ProfessionalReportingAgent(BaseAgent):
         )
         include_pdf = bool(task.payload.get("include_pdf", False))
         dual_reports = bool(task.payload.get("dual_reports", False))
+        include_internal_report = bool(task.payload.get("include_internal_report", True))
         files = ctx.reporter.write_bundle(
             out_dir,
             contract,
@@ -735,20 +761,32 @@ class ProfessionalReportingAgent(BaseAgent):
             scope_summary,
             include_pdf=include_pdf,
             dual_reports=dual_reports,
+            include_internal_report=include_internal_report,
             profile=profile,
             threats=threats,
             correlations=correlations,
             deferred_actions=deferred,
             patch_validations=patch_vals,
+            coverage_matrix=coverage,
             modes_used=task.payload.get("modes_used"),
+            agent_telemetry=task.payload.get("agent_telemetry"),
+            memory_stats=task.payload.get("memory_stats") or ctx.memory.stats(),
+            repeat_error_stats=task.payload.get("repeat_error_stats") or ctx.memory.repeat_error_metrics(),
+            registry_summary=task.payload.get("registry_summary") or ctx.registry.summary(),
         )
+        qa_res = ctx.reporter.last_qa_result
+        unique_names = list(dict.fromkeys(p.name for p in files.values()))
+        qa_tag = f"QA={'PASS' if (qa_res and qa_res.passed) else 'FAIL'}" if qa_res else "QA=N/A"
         return AgentResult(
             agent_id=self.agent_id,
             role=self.role,
             task_id=task.task_id,
             success=True,
-            summary=f"Laporan profesional dibuat: {', '.join(p.name for p in files.values())}",
-            data={"files": {k: str(v) for k, v in files.items()}},
+            summary=f"Laporan V5 dibuat ({qa_tag}): {', '.join(unique_names)}",
+            data={
+                "files": {k: str(v) for k, v in files.items()},
+                "qa_result": qa_res.model_dump(mode="json") if qa_res else None,
+            },
         )
 
 

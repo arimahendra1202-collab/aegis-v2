@@ -1,0 +1,298 @@
+"""AEGIS V5 Independent Report Quality Control & Review Gate.
+
+Audits every generated security report bundle BEFORE final client delivery across 10 concrete
+quality dimensions so mistakes like wrong server stack, wrong SPF provider, missing CVSS vectors,
+uncalibrated confidence, tool-failure conflation, secret leakage, or overclaiming are caught automatically.
+"""
+
+from __future__ import annotations
+
+import json
+from typing import Any
+
+from aegis.governance.sanitizer import UntrustedDataSanitizer
+from aegis.intelligence.scoring import calculate_cvss31
+from aegis.models import (
+    AegisFinding,
+    DeferredAction,
+    FindingStatus,
+    QaIssue,
+    ReportQaResult,
+    RiskCorrelation,
+    Severity,
+    WebsiteProfile,
+)
+
+
+class ReportQualityAssuranceGate:
+    """Independent 10-check QA reviewer guarding client report accuracy and honesty."""
+
+    def __init__(self) -> None:
+        self.sanitizer = UntrustedDataSanitizer()
+
+    def review(
+        self,
+        *,
+        findings: list[AegisFinding],
+        profile: WebsiteProfile | None = None,
+        correlations: list[RiskCorrelation] | None = None,
+        deferred_actions: list[DeferredAction] | None = None,
+        modes_used: list[str] | None = None,
+        technical_md: str = "",
+        business_md: str = "",
+        report_json: str = "",
+    ) -> ReportQaResult:
+        issues: list[QaIssue] = []
+        checks_run = 10
+
+        # QA-01: Every finding must carry non-empty sanitized evidence
+        for f in findings:
+            if not f.sanitized_evidence or len(f.sanitized_evidence.strip()) < 3:
+                issues.append(
+                    QaIssue(
+                        check_id="QA-01-EVIDENCE",
+                        severity="ERROR",
+                        message=f"Temuan `{f.finding_id}` tidak memiliki bukti teknis tersanitasi yang memadai.",
+                    )
+                )
+
+        # QA-02: Stack Alignment (never recommend Nginx for Firebase Hosting, etc.)
+        if profile and profile.tech_stack:
+            stack_names = {t.name.lower() for t in profile.tech_stack}
+            is_firebase = any("firebase" in n for n in stack_names)
+            is_nginx = any("nginx" in n for n in stack_names)
+            if is_firebase and not is_nginx:
+                for f in findings:
+                    guidance = (f.remediation_layers.defensive_code_guidance if f.remediation_layers else "") or ""
+                    combined = f"{guidance} {f.remediation}".lower()
+                    if "nginx.conf" in combined or "add_header " in combined:
+                        issues.append(
+                            QaIssue(
+                                check_id="QA-02-STACK-ALIGNMENT",
+                                severity="ERROR",
+                                message=(
+                                    f"Stack mismatch pada `{f.finding_id}`: target menggunakan Firebase Hosting "
+                                    f"tetapi rekomendasi menyarankan konfigurasi Nginx."
+                                ),
+                            )
+                        )
+            if is_nginx and not is_firebase:
+                for f in findings:
+                    guidance = (f.remediation_layers.defensive_code_guidance if f.remediation_layers else "") or ""
+                    if "firebase.json" in guidance.lower():
+                        issues.append(
+                            QaIssue(
+                                check_id="QA-02-STACK-ALIGNMENT",
+                                severity="ERROR",
+                                message=(
+                                    f"Stack mismatch pada `{f.finding_id}`: target menggunakan Nginx "
+                                    f"tetapi rekomendasi menyarankan `firebase.json`."
+                                ),
+                            )
+                        )
+
+        # QA-03: SPF Provider Alignment (never suggest _spf.google.com when client uses other providers)
+        if profile and profile.email_security:
+            observed_spf = [str(r).lower() for r in (profile.email_security.get("spf_records") or [])]
+            if observed_spf and not any("_spf.google.com" in r for r in observed_spf):
+                for f in findings:
+                    if f.finding_id.startswith("DNS-SPF-"):
+                        guidance = (f.remediation_layers.defensive_code_guidance if f.remediation_layers else "") or ""
+                        combined = f"{guidance} {f.remediation}".lower()
+                        if "_spf.google.com" in combined:
+                            issues.append(
+                                QaIssue(
+                                    check_id="QA-03-SPF-PROVIDER-ALIGNMENT",
+                                    severity="ERROR",
+                                    message=(
+                                        f"Provider SPF mismatch pada `{f.finding_id}`: rekomendasi menyarankan "
+                                        f"`_spf.google.com` padahal DNS aktual tidak memakai Google Workspace."
+                                    ),
+                                )
+                            )
+
+        # QA-04: CVSS v3.1 Vector & Exact Calculation Verification
+        for f in findings:
+            if f.severity != Severity.INFO and f.cvss_score is not None:
+                if not f.cvss_vector or not f.cvss_vector.startswith("CVSS:3.1/"):
+                    issues.append(
+                        QaIssue(
+                            check_id="QA-04-CVSS-VECTOR",
+                            severity="ERROR",
+                            message=f"Temuan `{f.finding_id}` memiliki skor CVSS {f.cvss_score} tanpa vektor CVSS v3.1 yang valid.",
+                        )
+                    )
+                else:
+                    try:
+                        calc = calculate_cvss31(f.cvss_vector)
+                        if abs(calc.score - f.cvss_score) > 0.05:
+                            issues.append(
+                                QaIssue(
+                                    check_id="QA-04-CVSS-VECTOR",
+                                    severity="ERROR",
+                                    message=(
+                                        f"Skor CVSS `{f.finding_id}` ({f.cvss_score}) tidak cocok dengan hasil kalkulasi "
+                                        f"vektor `{f.cvss_vector}` ({calc.score})."
+                                    ),
+                                )
+                            )
+                    except ValueError as exc:
+                        issues.append(
+                            QaIssue(
+                                check_id="QA-04-CVSS-VECTOR",
+                                severity="ERROR",
+                                message=f"Vektor CVSS `{f.finding_id}` tidak valid: {exc}",
+                            )
+                        )
+
+        # QA-05: Confidence Calibration Rubric Presence
+        for f in findings:
+            if f.confidence_calibration is None:
+                issues.append(
+                    QaIssue(
+                        check_id="QA-05-CONFIDENCE-CALIBRATION",
+                        severity="ERROR",
+                        message=f"Temuan `{f.finding_id}` belum memiliki objek `confidence_calibration`.",
+                    )
+                )
+            elif abs(f.confidence - f.confidence_calibration.calibrated_score) > 0.01:
+                issues.append(
+                    QaIssue(
+                        check_id="QA-05-CONFIDENCE-CALIBRATION",
+                        severity="ERROR",
+                        message=(
+                            f"Skor confidence `{f.finding_id}` ({f.confidence}) berbeda dari nilai kalibrasi "
+                            f"({f.confidence_calibration.calibrated_score})."
+                        ),
+                    )
+                )
+
+        # QA-06: Tool Status Separation (never report FAILED/SKIPPED tool as "0 subdomain")
+        if profile:
+            ct_tool = next((t for t in profile.tool_statuses if t.tool_name == "crt_sh"), None)
+            if ct_tool and ct_tool.status in {"FAILED", "SKIPPED"}:
+                if profile.ct_subdomains_count is not None:
+                    issues.append(
+                        QaIssue(
+                            check_id="QA-06-TOOL-STATUS-SEPARATION",
+                            severity="ERROR",
+                            message=(
+                                f"Tool `crt_sh` berstatus {ct_tool.status}, tetapi `ct_subdomains_count` bernilai "
+                                f"`{profile.ct_subdomains_count}` (seharusnya `None` agar tidak dikira 0 hasil)."
+                            ),
+                        )
+                    )
+                if technical_md and "`0` subdomain unik teramati" in technical_md:
+                    issues.append(
+                        QaIssue(
+                            check_id="QA-06-TOOL-STATUS-SEPARATION",
+                            severity="ERROR",
+                            message="Laporan teknis menampilkan `0 subdomain unik teramati` padahal tool `crt_sh` gagal/dilewati.",
+                        )
+                    )
+
+        # QA-07: Anti-Overclaiming & Honesty Check
+        if technical_md and "TIDAK mengklaim" not in technical_md:
+            issues.append(
+                QaIssue(
+                    check_id="QA-07-ANTI-OVERCLAIM",
+                    severity="ERROR",
+                    message="Laporan teknis tidak menyertakan disclaimer limitasi wajib (`TIDAK mengklaim`).",
+                )
+            )
+        if business_md and "TIDAK mengklaim" not in business_md:
+            issues.append(
+                QaIssue(
+                    check_id="QA-07-ANTI-OVERCLAIM",
+                    severity="ERROR",
+                    message="Laporan Business Owner tidak menyertakan disclaimer limitasi wajib (`TIDAK mengklaim`).",
+                )
+            )
+        for f in findings:
+            if f.finding_id.startswith("WEB-DEP-OUTDATED-") and f.validation_status == FindingStatus.CONFIRMED:
+                issues.append(
+                    QaIssue(
+                        check_id="QA-07-ANTI-OVERCLAIM",
+                        severity="ERROR",
+                        message=f"Temuan kecocokan versi `{f.finding_id}` tidak boleh berstatus CONFIRMED tanpa validasi eksploitabilitas.",
+                    )
+                )
+        for c in correlations or []:
+            if c.correlation_id == "CORR-04-EMAIL-SPOOFING" and c.relationship_status == "PROVEN":
+                issues.append(
+                    QaIssue(
+                        check_id="QA-07-ANTI-OVERCLAIM",
+                        severity="ERROR",
+                        message="Korelasi `CORR-04-EMAIL-SPOOFING` tidak boleh berstatus PROVEN jika DKIM selector khusus belum diperiksa.",
+                    )
+                )
+
+        # QA-08: Secret Redaction Gate across all rendered outputs
+        for label, text in (("technical_md", technical_md), ("business_md", business_md), ("report_json", report_json)):
+            if not text:
+                continue
+            san = self.sanitizer.sanitize(text)
+            if san.secrets_redacted > 0:
+                issues.append(
+                    QaIssue(
+                        check_id="QA-08-SECRET-REDACTION",
+                        severity="ERROR",
+                        message=f"Terdeteksi {san.secrets_redacted} pola secret belum teredaksi pada artefak `{label}`.",
+                    )
+                )
+
+        # QA-09: Cross-Format Consistency (JSON vs Technical MD vs Findings list)
+        if report_json:
+            try:
+                parsed: dict[str, Any] = json.loads(report_json)
+                json_ids = [item.get("finding_id") for item in parsed.get("findings", [])]
+                expected_ids = [f.finding_id for f in findings]
+                if sorted(json_ids) != sorted(expected_ids):
+                    issues.append(
+                        QaIssue(
+                            check_id="QA-09-CROSS-FORMAT-CONSISTENCY",
+                            severity="ERROR",
+                            message="Daftar finding_id pada JSON tidak konsisten dengan daftar temuan aktual.",
+                        )
+                    )
+            except json.JSONDecodeError as exc:
+                issues.append(
+                    QaIssue(
+                        check_id="QA-09-CROSS-FORMAT-CONSISTENCY",
+                        severity="ERROR",
+                        message=f"Output JSON tidak valid: {exc}",
+                    )
+                )
+        if technical_md:
+            for f in findings:
+                if f.finding_id not in technical_md:
+                    issues.append(
+                        QaIssue(
+                            check_id="QA-09-CROSS-FORMAT-CONSISTENCY",
+                            severity="ERROR",
+                            message=f"Temuan `{f.finding_id}` hilang dari Laporan Teknis Markdown.",
+                        )
+                    )
+
+        # QA-10: Authorization Boundary & Unassessed Mode Disclosure
+        used = modes_used or []
+        if (
+            "MODE_C_AUTHORIZED_ACTIVE" not in used
+            and not deferred_actions
+            and technical_md
+            and "Mode C" not in technical_md
+        ):
+            issues.append(
+                QaIssue(
+                    check_id="QA-10-AUTH-BOUNDARY",
+                    severity="WARNING",
+                    message="Mode C (pengujian aktif) tidak dijalankan tetapi belum didokumentasikan pada laporan.",
+                )
+            )
+
+        has_error = any(i.severity == "ERROR" for i in issues)
+        return ReportQaResult(
+            passed=not has_error,
+            checks_run=checks_run,
+            issues=issues,
+        )

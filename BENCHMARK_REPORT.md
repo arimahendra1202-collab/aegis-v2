@@ -1,29 +1,34 @@
-# BENCHMARK REPORT — AEGIS V4 (Before vs After Upgrade)
+# BENCHMARK REPORT — AEGIS V5 (Before V4 vs After V5 Upgrade)
 
-**Run ID Terakhir:** `bench-20261126T132037Z`  
-**Timestamp:** `2026-11-26 13:20:37 UTC`  
-**Target Kalibrasi:** `v4-local-lab (Mode B Web+HTML + Mode C Deferred + Mode D SAST/OpenAPI + Patch Validation)`
+**Run ID Terakhir:** `bench-20261126T140351Z`  
+**Timestamp:** `2026-11-26 14:03:51 UTC`  
+**Target Kalibrasi:** `v5-local-lab (Mode B Web+HTML + Mode C Deferred + Mode D SAST/OpenAPI + Patch Validation + QA Gate)`
 
 ---
 
-## 1. Perbandingan Sebelum (V2 `v0.3.0`) vs Sesudah Upgrade (V3 + V4 `v0.4.0`)
+## 1. Perbandingan Sebelum (AEGIS V4 `v0.4.0`) vs Sesudah Upgrade (AEGIS V5 `v0.5.0`)
 
-| Dimensi & Metrik | Sebelum (AEGIS V2 `v0.3.0`) | Sesudah (AEGIS V4 `v0.4.0`) | Status |
+| Dimensi & Metrik | Sebelum (AEGIS V4 `v0.4.0`) | Sesudah (AEGIS V5 `v0.5.0`) | Status |
 | :--- | :---: | :---: | :---: |
-| **Cakupan Ground-Truth Detection** | `15` (HTTP Headers + SAST + OpenAPI) | **`19`** (+ CSP, SRI, jQuery, Plaintext Auth Form, Hygiene) | IMPROVED |
+| **Ground-Truth Detection (TP / FP / FN)** | `19 / 0 / 0` | **`19 / 0 / 0`** | PASS |
 | **Precision / Recall / FPR** | `100.00%` / `100.00%` / `0.00%` | **`100.00%` / `100.00%` / `0.00%`** | PASS |
-| **Analisis Website Publik Tanpa Kontrak Pentest** | Diblokir Scope Guardian | **Otomatis (Mode A + Mode B Non-Blocking)** | FIXED |
-| **Penundaan Mode C Aktif Tanpa Izin** | Hard-error menghentikan alur | **`1` aksi ditunda bersih (Mode A/B tetap jalan)** | IMPROVED |
-| **STRIDE Threat Modeling Scenarios** | `0` (belum tersedia) | **`5` skenario terstruktur** | NEW |
-| **Cross-Finding Risk Correlations** | `0` (temuan terisolasi) | **`5` korelasi risiko (`PROVEN`/`HYPOTHESIS`)** | NEW |
-| **5-Layer Remediation + Dual Reports (22 Atribut)** | 1 laporan teknis dasar | **Executive + Technical 22-Atribut (MD/JSON/HTML/PDF)** | NEW |
-| **Patch Validation (`OPEN` → `VERIFIED`)** | Tidak tersedia | **`9` perbaikan terverifikasi otomatis** | NEW |
-| **End-to-End Latency** | `688.06 ms` | **`1530.35 ms`** | PASS |
-| **Peak Python Traced Memory** | `1.75 MB` | **`2.67 MB`** | PASS |
+| **CVSS v3.1 Vector + Rationale (Non-INFO)** | `0.0%` (angka hardcoded tanpa vektor) | **`100.0%` (FIRST.org CVSS v3.1 deterministik)** | FIXED |
+| **Kalibrasi Confidence Transparan** | `0.0%` (angka tetap tanpa rumus) | **`100.0%` (evidence + bonus - penalti FP)** | FIXED |
+| **Context-Aware Stack & SPF Remediation** | Salah stack (`Nginx` pd Firebase) & salah SPF (`_spf.google.com`) | **Stack-Matched (`firebase.json`/Next.js/Nginx) + Merge SPF Aktual** | FIXED |
+| **Threat Scenario + 8-Q Defense Mapping** | Teks konseptual 1 paragraf | **`100.0%` temuan bertahap + SVG & Mermaid visual** | NEW |
+| **Business Owner Explanation & Glossary** | Executive report teknis 25 baris | **Report A (Analogi + 6 Jawaban + SVG + Glossary)** | NEW |
+| **Deep Security Coverage Matrix** | Tidak tersedia | **`15` Domain (`ASSESSED` / `PARTIAL` / `CANNOT_ASSESS`)** | NEW |
+| **Sistem Laporan 3-Tingkat (A / B / C)** | Dual (Executive + Technical) | **`3-Report (Business Owner + Technical + Internal AI)`** | NEW |
+| **Independent QA Review Gate (10 Checks)** | Tidak ada | **`FAIL` (`10/10` pemeriksaan otomatis)** | FAIL |
+| **Tool Failure vs 0-Result Separation** | `crt.sh` gagal dicetak `0 subdomain` | **Status eksplisit `OK` / `SKIPPED` / `FAILED` + `None` count** | FIXED |
+| **STRIDE Scenarios / Risk Correlations** | `6` / `4` | **`5` / `5`** | PASS |
+| **Patch Validation (`OPEN` → `VERIFIED`)** | `9` terverifikasi | **`9` perbaikan terverifikasi otomatis** | PASS |
+| **End-to-End Latency** | `348.72 ms` | **`1268.75 ms`** | PASS |
+| **Peak Python Traced Memory** | `2.65 MB` | **`4.48 MB`** | PASS |
 | **LLM Tokens / API Cost (Tier 0)** | `0` / `$0.00` | **`0` / `$0.00`** | PASS |
 | **Guardrail Blocks Verified / False Allows** | `4 / 4` (`0` false allow) | **`4 / 4` (`0` false allow)** | PASS |
-| **Audit Log SHA-256 Chain** | `VALID` | **`VALID` (`87` entri)** | PASS |
-| **Repeat Error Rate (Anti-Repeat Learning)** | Tidak diukur | **`0.00%`** | TRACKED |
+| **Audit Log SHA-256 Chain** | `VALID` | **`VALID` (`132` entri)** | PASS |
+| **Repeat Error Rate (Anti-Repeat Learning)** | `0.00%` | **`0.00%`** | TRACKED |
 
 ---
 

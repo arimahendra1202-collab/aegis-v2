@@ -22,6 +22,7 @@ from aegis.models import (
     RootCauseCategory,
     Severity,
     TechnologySignal,
+    ToolExecutionStatus,
 )
 
 CAPABILITY_ID = "cap.audit.passive_domain_intel"
@@ -66,11 +67,19 @@ class PassiveIntelligenceAuditor:
         findings: list[AegisFinding] = []
         sources: list[str] = []
         limitations: list[str] = []
+        tool_statuses: list[ToolExecutionStatus] = []
+        ct_status = "NOT_RUN"
 
         is_local = domain in {"localhost", "127.0.0.1", "::1"}
         if is_local:
             limitations.append(
                 "Target merupakan host loopback lokal (sandbox); kueri DNS publik & Certificate Transparency dilewati."
+            )
+            tool_statuses.append(
+                ToolExecutionStatus(tool_name="public_dns", status="SKIPPED", detail="Target loopback sandbox.")
+            )
+            tool_statuses.append(
+                ToolExecutionStatus(tool_name="crt_sh", status="SKIPPED", detail="Target loopback sandbox.")
             )
             return {
                 "domain": domain,
@@ -78,25 +87,65 @@ class PassiveIntelligenceAuditor:
                 "dns_records": dns_records,
                 "email_security": email_sec,
                 "ct_subdomains": ct_subs,
+                "ct_status": "SKIPPED (sandbox)",
                 "tech_hints": tech_hints,
                 "findings": findings,
                 "sources": ["local_sandbox"],
+                "tool_statuses": tool_statuses,
                 "limitations": limitations,
             }
 
         if query_dns:
             dns_records = self._query_public_dns(domain)
-            sources.append("Public DNS (dnspython)")
+            resolved_any = bool(dns_records.get("A") or dns_records.get("AAAA") or dns_records.get("NS"))
+            if resolved_any:
+                sources.append("Public DNS (dnspython)")
+                tool_statuses.append(
+                    ToolExecutionStatus(
+                        tool_name="public_dns",
+                        status="OK",
+                        detail=f"A={len(dns_records.get('A', []))}, MX={len(dns_records.get('MX', []))}, TXT={len(dns_records.get('TXT', []))}",
+                    )
+                )
+            else:
+                tool_statuses.append(
+                    ToolExecutionStatus(
+                        tool_name="public_dns",
+                        status="FAILED",
+                        detail=f"Tidak ada record A/AAAA/NS yang berhasil di-resolve untuk {domain}.",
+                    )
+                )
             email_sec, dns_findings = self._evaluate_dns_posture(domain, dns_records)
             findings.extend(dns_findings)
             tech_hints.extend(self._infer_infra_from_dns(dns_records))
+        else:
+            tool_statuses.append(
+                ToolExecutionStatus(tool_name="public_dns", status="SKIPPED", detail="Dinonaktifkan oleh operator (--no-dns).")
+            )
 
         if query_ct:
             ct_subs, ct_err = self._query_crt_sh(domain)
             if ct_err:
-                limitations.append(f"Certificate Transparency (crt.sh) tidak tersedia saat ini: {ct_err}")
+                ct_status = f"FAILED ({ct_err})"
+                limitations.append(
+                    f"Certificate Transparency (crt.sh) gagal diakses ({ct_err}); hasil CT berstatus TIDAK TERSEDIA, bukan 0 subdomain."
+                )
+                tool_statuses.append(
+                    ToolExecutionStatus(tool_name="crt_sh", status="FAILED", detail=ct_err)
+                )
             else:
+                ct_status = f"OK ({len(ct_subs)} subdomain)"
                 sources.append("Certificate Transparency (crt.sh)")
+                tool_statuses.append(
+                    ToolExecutionStatus(
+                        tool_name="crt_sh", status="OK", detail=f"{len(ct_subs)} subdomain unik teramati."
+                    )
+                )
+        else:
+            ct_status = "SKIPPED (--no-ct)"
+            tool_statuses.append(
+                ToolExecutionStatus(tool_name="crt_sh", status="SKIPPED", detail="Dinonaktifkan oleh operator (--no-ct).")
+            )
 
         return {
             "domain": domain,
@@ -104,9 +153,11 @@ class PassiveIntelligenceAuditor:
             "dns_records": dns_records,
             "email_security": email_sec,
             "ct_subdomains": ct_subs,
+            "ct_status": ct_status,
             "tech_hints": tech_hints,
             "findings": findings,
             "sources": sources,
+            "tool_statuses": tool_statuses,
             "limitations": limitations,
         }
 
@@ -168,6 +219,7 @@ class PassiveIntelligenceAuditor:
             "spf_present": bool(spf_records),
             "spf_policy": spf_policy,
             "spf_raw": spf_records[0] if spf_records else None,
+            "spf_records": spf_records,
             "dmarc_present": bool(dmarc_records),
             "dmarc_policy": dmarc_policy,
             "dmarc_raw": dmarc_records[0] if dmarc_records else None,

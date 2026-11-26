@@ -1,20 +1,26 @@
-# PROJECT AEGIS V2
-**Autonomous Self-Improving Multi-Agent Security Intelligence System**
+# PROJECT AEGIS V5
+**Autonomous Self-Improving Multi-Agent Security Intelligence, Threat Scenario, Defense Mapping & QA-Gated Reporting Platform**
 
 > **RESEARCH FIRST · DISCOVER FIRST · REUSE FIRST · ADAPT FIRST · BUILD LAST RESORT · CONTINUOUSLY LEARN**
 
-AEGIS V2 adalah platform intelijen dan audit keamanan multi-agent yang dirancang dengan filosofi **reuse-first**, **hemat resource** (dioptimalkan untuk Windows 11, 15,4 GB RAM, tanpa GPU diskret), dan **keamanan berbasis execution-layer** untuk audit keamanan defensif (posture web pasif, TLS, SAST, SCA/OSV/KEV/EPSS, secret hygiene, supply-chain security, serta pelaporan profesional) pada aset yang telah memperoleh otorisasi tertulis.
+AEGIS V5 (`v0.5.0`) adalah platform intelijen dan audit keamanan multi-agent yang dirancang dengan filosofi **reuse-first**, **hemat resource** (dioptimalkan untuk Windows 11, 15,4 GB RAM, tanpa GPU diskret), dan **keamanan berbasis execution-layer** untuk analisis website pasif (Mode A/B otomatis tanpa kontrak pentest) serta audit aktif & source code terotorisasi (Mode C/D).
 
 ---
 
 ## Ringkasan Cepat
 
-- **Organisasi Multi-Agent:** 16 peran agent terstruktur (`src/aegis/agents/`) dengan kontrak input/output Pydantic, permission eksplisit, dan loop refleksi.
-- **Execution-Layer Governance:** `AuthorizationScopeGuardian` (`src/aegis/governance/scope_guardian.py`) menegakkan allowlist, masa berlaku kontrak, rate limit, SSRF/IP guard, kill switch, status capability `ACTIVE`, serta audit log *hash-chained* SHA-256.
-- **Discovery & Supply Chain:** `AutonomousDiscoveryAgent` & `SupplyChainSecurityAgent` mengkueri PyPI, NPM, GitHub API, OSV.dev, CISA KEV, FIRST EPSS, dan OpenSSF Scorecard.
-- **5-Layer SQLite Memory:** Memori `short_term`, `long_term`, `episodic`, `semantic`, dan `procedural` pada satu file SQLite (`data/aegis.db`) dengan isolasi penuh dari data rahasia klien.
-- **Hybrid Intelligent Model Routing:** Tier 0 Deterministik (0 token, 100% lokal) → Tier 1 Ringan → Tier 2 Reasoning, dilindungi **Client Privacy Gate**.
-- **Pelaporan Profesional:** Ekspor **Markdown**, **JSON**, dan **HTML** (*print-to-PDF ready*) yang membedakan `CONFIRMED`, `INDICATION`, dan `HYPOTHESIS`.
+- **Organisasi Multi-Agent (16 Agent):** Tetap ringkas pada 16 agent (`src/aegis/agents/`) dengan kontrak Pydantic v2, permission eksplisit, telemetri eksekusi, dan loop refleksi anti-repeat error.
+- **Non-Blocking 4-Mode Scope Guardian:** Mode A (Passive Intel) & Mode B (Deep Website Analysis) berjalan langsung pada URL publik, sementara Mode C (Active) & Mode D (Source/Config) ditunda secara non-blocking hingga `AuthorizationContract` diberikan (dengan SSRF/metadata guard, kill switch, dan audit log SHA-256).
+- **V5 Security Intelligence Engines (`src/aegis/intelligence/`):**
+  - **FIRST.org CVSS v3.1 & Calibrated Confidence** (`scoring.py`): Vektor CVSS v3.1 deterministik + rumus kalibrasi keyakinan transparan.
+  - **Context-Aware Stack & Vendor Remediation** (`remediation.py`): Menyesuaikan konfigurasi ke stack aktual (`firebase.json`, `next.config.mjs`, `nginx.conf`, `.htaccess`, Cloudflare) & menggabungkan record SPF aktual klien secara dinamis + kompatibilitas, prasyarat, dan rollback.
+  - **Threat Scenario Intelligence & 8-Question Defense Mapping** (`threat_scenario.py`): Progresi ancaman konseptual bertahap (non-eksploitasi) berpasangan 1-ke-1 dengan 8 pertanyaan kontrol pemutus + diagram inline SVG & Mermaid (`visuals.py`).
+  - **Business Owner Explanation Engine** (`business_explainer.py`): Bahasa Indonesia sederhana, analogi sehari-hari, jawaban 6 pertanyaan bisnis, dan Kamus Istilah Keamanan.
+  - **15-Domain Deep Security Coverage Matrix** (`coverage.py`) & **Independent 10-Check Report QA Gate** (`report_qa.py`).
+- **Next-Generation 3-Report System (`src/aegis/reporting/`):**
+  - **Report A (Business Owner):** MD / HTML / PDF dengan visual SVG, analogi, dan glossary.
+  - **Report B (Technical Remediation):** MD / HTML / JSON / PDF 22+ atribut lengkap, CVSS v3.1, status tool (`OK`/`SKIPPED`/`FAILED`), coverage matrix, dan sertifikat QA Gate.
+  - **Report C (Internal AI Intelligence):** MD / HTML khusus operator (telemetri agent, error tool, QA audit, memori anti-repeat, rencana evolusi).
 
 ---
 

@@ -1,3 +1,3 @@
-"""AEGIS V2 — Autonomous Self-Improving Multi-Agent Security Intelligence System."""
+"""AEGIS V5 — Autonomous Self-Improving Multi-Agent Security Intelligence System."""
 
-__version__ = "0.4.0"
+__version__ = "0.5.0"

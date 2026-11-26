@@ -113,6 +113,8 @@ def create_mcp_server(root_dir: Path | None = None) -> FastMCP:
             "findings": [f.model_dump(mode="json") for f in out["findings"]],
             "threats": out["threats"],
             "correlations": out["correlations"],
+            "coverage_matrix": out.get("coverage_matrix", []),
+            "qa_result": out.get("qa_result"),
             "deferred_actions": [d.model_dump(mode="json") for d in out["deferred_actions"]],
             "report_files": out["report_files"],
         }

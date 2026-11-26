@@ -172,8 +172,100 @@ class DeferredAction(BaseModel):
     timestamp: datetime = Field(default_factory=lambda: datetime.now(UTC))
 
 
+class ConfidenceCalibration(BaseModel):
+    """Transparent, formula-based calibration explaining why a finding has its confidence score."""
+
+    evidence_type: str
+    base_score: float = Field(ge=0.0, le=1.0)
+    corroboration_bonus: float = 0.0
+    false_positive_penalty: float = 0.0
+    calibrated_score: float = Field(ge=0.0, le=1.0)
+    rationale: str
+
+
+class DefenseMappingStep(BaseModel):
+    """8-question V5 Defense Mapping paired 1-to-1 with a ThreatStage."""
+
+    what_can_happen: str
+    why_possible: str
+    stopping_control: str
+    system_component_to_fix: str
+    recommended_action: str
+    owner_role: str
+    verification_method: str
+    regression_prevention: str
+
+
+class ThreatStage(BaseModel):
+    """One sequential step in a conceptual Threat Scenario progression (strictly defensive)."""
+
+    stage_number: int
+    stage_title: str
+    description: str
+    potential_stage_impact: str
+    defense_mapping: DefenseMappingStep
+
+
+class ThreatChain(BaseModel):
+    """V5 Threat Scenario Intelligence & paired Defense Mapping for a finding."""
+
+    finding_id: str
+    is_hypothetical_progression: bool = True
+    initial_condition: str
+    expected_control: str
+    failed_control: str
+    prerequisites: list[str] = Field(default_factory=list)
+    stages: list[ThreatStage] = Field(default_factory=list)
+    final_impact_if_unfixed: str
+
+
+class BusinessExplanation(BaseModel):
+    """V5 Business Owner Plain-Indonesian Explanation with analogy and 6-question clarity."""
+
+    plain_summary: str
+    everyday_analogy: str
+    why_dangerous: str
+    what_could_happen: str
+    developer_action: str
+    urgency_label: str
+    how_to_know_fixed: str
+    glossary_terms: dict[str, str] = Field(default_factory=dict)
+
+
+class ToolExecutionStatus(BaseModel):
+    """Distinguishes tool execution OK vs SKIPPED vs FAILED (never conflates failure with 0 results)."""
+
+    tool_name: str
+    status: str  # OK, SKIPPED, FAILED
+    detail: str
+    duration_ms: float = 0.0
+
+
+class SecurityCoverageItem(BaseModel):
+    """V5 Section 10 explicit 15-domain security coverage matrix entry."""
+
+    domain: str
+    status: str  # ASSESSED, PARTIALLY_ASSESSED, NOT_ASSESSED, CANNOT_ASSESS_EXTERNALLY
+    method_used: str
+    evidence_or_reason: str
+    required_for_full_audit: str
+
+
+class QaIssue(BaseModel):
+    check_id: str
+    severity: str  # ERROR, WARNING
+    message: str
+
+
+class ReportQaResult(BaseModel):
+    passed: bool
+    checks_run: int
+    issues: list[QaIssue] = Field(default_factory=list)
+    reviewed_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
+
+
 class RemediationGuidance(BaseModel):
-    """V4 5-Layer Remediation Intelligence plus defensive code & verification criteria."""
+    """V4/V5 5-Layer Context-Aware Remediation Intelligence plus compatibility & rollback."""
 
     immediate_mitigation: str
     permanent_remediation: str
@@ -181,13 +273,17 @@ class RemediationGuidance(BaseModel):
     monitoring_and_detection: str
     regression_prevention: str
     defensive_code_guidance: str | None = None
+    target_stack_context: str = "Generic / Belum teridentifikasi"
+    compatibility_and_service_impact: str = "Uji terlebih dahulu pada lingkungan staging/preview sebelum produksi."
+    prerequisites: list[str] = Field(default_factory=list)
+    rollback_procedure: str = "Kembalikan konfigurasi ke versi stabil sebelumnya melalui Git/panel konfigurasi."
     verification_criteria: str
     residual_risk: str
     official_references: list[str] = Field(default_factory=list)
 
 
 class AegisFinding(BaseModel):
-    """Structured V2/V3/V4 security finding covering all 22 client security report fields."""
+    """Structured V2/V3/V4/V5 security finding covering all 22+ client security report fields."""
 
     finding_id: str
     title: str
@@ -195,10 +291,13 @@ class AegisFinding(BaseModel):
     sanitized_evidence: str
     validation_status: FindingStatus = FindingStatus.POTENTIAL
     confidence: float = Field(ge=0.0, le=1.0)
+    confidence_calibration: ConfidenceCalibration | None = None
     severity: Severity
     cwe_id: str | None = None
     cve_ids: list[str] = Field(default_factory=list)
     cvss_score: float | None = Field(default=None, ge=0.0, le=10.0)
+    cvss_vector: str | None = None
+    cvss_rationale: str | None = None
     asvs_ref: str | None = None
     # V4 Deep Vulnerability & Root Cause Intelligence
     problem_description: str = ""
@@ -210,7 +309,10 @@ class AegisFinding(BaseModel):
     user_impact: str = "Berpotensi memengaruhi keamanan atau privasi pengguna akhir."
     business_impact: str = "Memerlukan penilaian konteks bisnis."
     related_finding_ids: list[str] = Field(default_factory=list)
-    # V2 + V4 5-Layer Remediation & Patch Validation
+    # V5 Threat Scenario, Defense Mapping, & Business Owner Explanation
+    threat_chain: ThreatChain | None = None
+    business_explanation: BusinessExplanation | None = None
+    # V2 + V4/V5 5-Layer Context-Aware Remediation & Patch Validation
     remediation: str = "Terapkan praktik hardening standar OWASP."
     remediation_layers: RemediationGuidance | None = None
     retest_plan: str = "Ulangi pemeriksaan setelah perbaikan diterapkan."
@@ -246,7 +348,8 @@ class WebsiteProfile(BaseModel):
     http_to_https_enforced: bool | None = None
     dns_records: dict[str, list[str]] = Field(default_factory=dict)
     email_security: dict[str, Any] = Field(default_factory=dict)
-    ct_subdomains_count: int = 0
+    ct_subdomains_count: int | None = None
+    ct_status: str = "NOT_RUN"
     ct_sample_subdomains: list[str] = Field(default_factory=list)
     tech_stack: list[TechnologySignal] = Field(default_factory=list)
     tls_summary: dict[str, Any] = Field(default_factory=dict)
@@ -257,6 +360,7 @@ class WebsiteProfile(BaseModel):
     privacy_signals: list[str] = Field(default_factory=list)
     public_api_docs: list[str] = Field(default_factory=list)
     sources_consulted: list[str] = Field(default_factory=list)
+    tool_statuses: list[ToolExecutionStatus] = Field(default_factory=list)
     limitations: list[str] = Field(default_factory=list)
 
 

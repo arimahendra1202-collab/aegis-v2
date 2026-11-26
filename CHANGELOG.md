@@ -1,6 +1,26 @@
-# CHANGELOG — AEGIS V2
+# CHANGELOG — AEGIS V5
 
 Format mengacu pada [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) dan [Semantic Versioning](https://semver.org/).
+
+## [0.5.0] — 2026-11-26 (AEGIS V5 — Threat Scenario, Defense Mapping, Context-Aware Remediation, QA Gate & 3-Report System)
+
+### Added
+- **Deterministic FIRST.org CVSS v3.1 Calculator & Confidence Calibrator (`src/aegis/intelligence/scoring.py`):** Implementasi murni spesifikasi FIRST CVSS v3.1 (menghindari dependensi LGPL `cvss` PyPI) dengan vektor lengkap + rationale, serta formula kalibrasi keyakinan transparan (`base_score + corroboration_bonus - false_positive_penalty`).
+- **Threat Scenario Intelligence & 8-Question Defense Mapping (`src/aegis/intelligence/threat_scenario.py`):** Rantai progresi ancaman konseptual defensif bertahap (bukan panduan eksploitasi) yang berpasangan 1-ke-1 dengan 8 pertanyaan Defense Mapping untuk memutus setiap tahap.
+- **Business Owner Explanation Engine (`src/aegis/intelligence/business_explainer.py`):** Penjelasan bahasa Indonesia sederhana, analogi sehari-hari, jawaban 6 pertanyaan pemilik bisnis, serta Kamus Istilah Keamanan (`BUSINESS_GLOSSARY`).
+- **Safe Visual Demonstration Engine (`src/aegis/reporting/visuals.py`):** Generator inline SVG pure-Python (tanpa CDN/JS eksternal, 100% ter-escape) & Mermaid untuk diagram Postur Keamanan Aktual vs Target dan Diagram Progresi Ancaman + Pemutus Kontrol (berlabel jelas *ILUSTRASI KONSEPTUAL* vs *BUKTI AUDIT AKTUAL*).
+- **15-Domain Deep Security Coverage Matrix (`src/aegis/intelligence/coverage.py`):** Memetakan 15 domain keamanan (`ASSESSED`, `PARTIALLY_ASSESSED`, `NOT_ASSESSED`, `CANNOT_ASSESS_EXTERNALLY`) beserta syarat audit penuh Mode C/D.
+- **Independent 10-Check Report QA Review Gate (`src/aegis/intelligence/report_qa.py`):** Memeriksa bukti, kesesuaian stack (`Firebase` vs `Nginx`), kesesuaian provider SPF aktual, kecocokan skor & vektor CVSS v3.1, kalibrasi confidence, pemisahan status tool `FAILED`/`SKIPPED` vs `0` hasil, anti-overclaim, redaksi secret, konsistensi lintas format, dan batas otorisasi sebelum pengiriman laporan.
+- **Next-Generation 3-Report System (`src/aegis/reporting/generator.py`):**
+  - **Report A:** Business Owner & Executive Security Report (`*_business_owner.md/.html/.pdf`)
+  - **Report B:** Technical Remediation & Security Intelligence Report (`*.md/.html/.json/.pdf`)
+  - **Report C:** Internal AI Intelligence Report (`*_internal_ai.md/.html`, khusus operator)
+
+### Fixed
+- **Context-Aware Stack & Vendor Remediation (`src/aegis/intelligence/remediation.py`):** Memperbaiki cacat laporan V4 yang menyarankan `Nginx` pada target Firebase Hosting dan `_spf.google.com` pada target Hostinger+Firebase. Kini menggabungkan secara dinamis record SPF aktual klien, mencocokkan konfigurasi stack (`firebase.json` / `next.config.mjs` / `nginx.conf` / `.htaccess` / Cloudflare), serta melengkapi kompatibilitas layanan, prasyarat, dan rollback (`LL-007`).
+- **Tool Failure vs 0-Result Separation (`src/aegis/auditors/passive_intel.py`, `deep_website.py`, `models.py`):** Menambahkan `ToolExecutionStatus` (`OK` / `SKIPPED` / `FAILED`) dan `ct_subdomains_count: int | None` agar kegagalan/timeout `crt.sh` tidak pernah dilaporkan sebagai `0 subdomain`.
+- **Fragment Anchor Auth False Positive (`src/aegis/auditors/deep_website.py`):** Tautan anchor internal seperti `#kontak` tidak lagi keliru memicu deteksi permukaan login/autentikasi.
+- **Anti-Overclaim Email Spoofing Correlation (`src/aegis/intelligence/correlation.py`):** Menurunkan status `CORR-04-EMAIL-SPOOFING` dari `PROVEN` menjadi `EVIDENCE_CORRELATED` dengan catatan eksplisit bahwa DKIM selector khusus berstatus `NOT ASSESSED` pada pemeriksaan pasif.
 
 ## [0.4.0] — 2026-11-26 (AEGIS V3 + V4 Upgrade)
 

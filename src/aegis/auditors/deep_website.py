@@ -32,6 +32,7 @@ from aegis.models import (
     RootCauseCategory,
     Severity,
     TechnologySignal,
+    ToolExecutionStatus,
     WebsiteProfile,
 )
 
@@ -82,6 +83,7 @@ class DeepWebsiteAnalyzer:
         status_code: int | None = None
         sources = ["Normal Public HTTP GET"]
         limitations: list[str] = []
+        tool_statuses: list[ToolExecutionStatus] = []
 
         # 1. Single normal public page fetch (follow redirects cleanly up to 5 hops)
         with httpx.Client(
@@ -93,6 +95,13 @@ class DeepWebsiteAnalyzer:
             resp = client.get(normalized_url)
             status_code = resp.status_code
             final_url = str(resp.url)
+            tool_statuses.append(
+                ToolExecutionStatus(
+                    tool_name="passive_http_get",
+                    status="OK",
+                    detail=f"HTTP {status_code} ({len(resp.content)} bytes)",
+                )
+            )
             redirect_chain = [str(r.url) for r in resp.history] + [final_url]
             headers_lower = {k.lower(): v for k, v in resp.headers.items()}
             set_cookies = resp.headers.get_list("set-cookie")
@@ -162,10 +171,23 @@ class DeepWebsiteAnalyzer:
                 }
                 findings.extend(tls_res.get("findings") or [])  # type: ignore[arg-type]
                 sources.append("Passive TLS Handshake (stdlib ssl)")
+                tool_statuses.append(
+                    ToolExecutionStatus(
+                        tool_name="passive_tls",
+                        status="OK",
+                        detail=f"Protocol={tls_summary.get('protocol_version')}, Expiry={tls_summary.get('certificate_not_after')}",
+                    )
+                )
             except Exception as exc:
                 limitations.append(f"Inspeksi TLS gagal diselesaikan: {type(exc).__name__}")
+                tool_statuses.append(
+                    ToolExecutionStatus(tool_name="passive_tls", status="FAILED", detail=type(exc).__name__)
+                )
         else:
             limitations.append("Endpoint diakses melalui HTTP polos (tanpa TLS); inspeksi sertifikat TLS dilewati.")
+            tool_statuses.append(
+                ToolExecutionStatus(tool_name="passive_tls", status="SKIPPED", detail="Endpoint HTTP non-TLS.")
+            )
 
         # 7. Parse public HTML with BeautifulSoup4 for tech stack, SRI, mixed content, auth & privacy
         (
@@ -201,6 +223,7 @@ class DeepWebsiteAnalyzer:
             privacy_signals=privacy_signals,
             public_api_docs=public_api_docs,
             sources_consulted=sources,
+            tool_statuses=tool_statuses,
             limitations=limitations,
         )
         return profile, findings
@@ -521,15 +544,18 @@ class DeepWebsiteAnalyzer:
                         )
                     )
 
-        # Detect links to login/OAuth, privacy policy, or public OpenAPI/Swagger docs
+        # Detect genuine auth routes (ignore in-page fragment anchors like #kontak!)
         has_privacy_link = False
+        auth_path_tokens = ("/login", "/signin", "/sign-in", "/auth", "/oauth", "/sso", "/register", "/signup", "/account", "/masuk", "/daftar")
         for a in soup.find_all("a", href=True):
             href = str(a.get("href") or "").strip()
             text = (a.get_text(" ", strip=True) or "").lower()
             hlow = href.lower()
-            if len(auth_obs) < 5 and any(
-                k in hlow or k in text
-                for k in ("oauth", "sso", "login", "sign in", "masuk", "daftar", "register")
+            is_fragment_only = hlow.startswith("#")
+            if (
+                not is_fragment_only
+                and len(auth_obs) < 5
+                and any(tok in hlow for tok in auth_path_tokens)
             ):
                 auth_obs.append(f"Tautan autentikasi/akun publik: {href[:100]}")
             if any(k in hlow or k in text for k in ("privacy", "privasi", "kebijakan privasi")):
