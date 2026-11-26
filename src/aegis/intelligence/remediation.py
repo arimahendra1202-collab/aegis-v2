@@ -161,19 +161,19 @@ class RemediationIntelligenceEngine:
         # 3. DMARC Missing or p=none
         if fid.startswith("DNS-DMARC-"):
             return RemediationGuidance(
-                immediate_mitigation=f"Tambahkan alamat penerima laporan agregat (`rua=mailto:security@{domain}`) pada TXT `_dmarc.{domain}` untuk mengamati hasil SPF & DKIM selama 1–2 minggu.",
-                permanent_remediation=f"Setelah SPF tunggal valid dan DKIM setiap penyedia email terkonfirmasi lulus, tingkatkan `_dmarc.{domain}` ke `v=DMARC1; p=quarantine; pct=100; rua=mailto:security@{domain}` lalu menuju `p=reject`.",
+                immediate_mitigation=f"Tambahkan alamat penerima laporan agregat (`rua=mailto:dmarc@{domain}`) pada TXT `_dmarc.{domain}` untuk mengamati hasil SPF & DKIM selama 1–2 minggu.",
+                permanent_remediation=f"Setelah SPF tunggal valid dan DKIM setiap penyedia email terkonfirmasi lulus, tingkatkan `_dmarc.{domain}` ke `v=DMARC1; p=quarantine; pct=100; rua=mailto:dmarc@{domain}` lalu menuju `p=reject`.",
                 defense_in_depth="Lengkapi dengan SPF tunggal yang bersih, DKIM aktif pada semua pengirim, dan MTA-STS.",
                 monitoring_and_detection="Tinjau laporan XML DMARC (RUA) secara mingguan untuk mendeteksi percobaan spoofing atau pengirim sah yang belum terautentikasi.",
                 regression_prevention="Audit DNS berkala melalui AEGIS Mode A sebelum dan sesudah onboarding layanan email baru.",
-                defensive_code_guidance=f"{dns_panel} (TXT `_dmarc.{domain}`): `v=DMARC1; p=quarantine; pct=100; rua=mailto:security@{domain}`",
+                defensive_code_guidance=f"{dns_panel} (TXT `_dmarc.{domain}`): `v=DMARC1; p=quarantine; pct=100; rua=mailto:dmarc@{domain}`",
                 target_stack_context=stack_label,
                 compatibility_and_service_impact="PERHATIAN: Menaikkan ke `p=quarantine`/`p=reject` SEBELUM konflik SPF ganda & DKIM diperbaiki dapat menyebabkan email sah masuk Spam/ditolak!",
                 prerequisites=[
                     "Selesaikan perbaikan SPF tunggal (0 PermError) terlebih dahulu.",
                     "Verifikasi penandatanganan DKIM aktif di panel penyedia email Anda.",
                 ],
-                rollback_procedure=f"Turunkan sementara `p=quarantine` kembali ke `p=none; rua=mailto:security@{domain}` di {dns_panel} jika terjadi false-reject email sah.",
+                rollback_procedure=f"Turunkan sementara `p=quarantine` kembali ke `p=none; rua=mailto:dmarc@{domain}` di {dns_panel} jika terjadi false-reject email sah.",
                 verification_criteria=f"Kueri TXT `_dmarc.{domain}` menampilkan `p=quarantine` atau `p=reject` disertai `rua=`.",
                 residual_risk="Rendah terhadap spoofing domain utama (tetap waspadai domain typosquatting terpisah).",
                 official_references=refs,

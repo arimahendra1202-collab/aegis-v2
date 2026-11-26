@@ -84,6 +84,7 @@ class ModelTier(StrEnum):
     TIER_0_DETERMINISTIC = "TIER_0_DETERMINISTIC"
     TIER_1_LIGHTWEIGHT = "TIER_1_LIGHTWEIGHT"
     TIER_2_REASONING = "TIER_2_REASONING"
+    HOST_AI_PARALLEL = "HOST_AI_PARALLEL"
 
 
 class DataHandlingPolicy(BaseModel):
@@ -262,6 +263,40 @@ class ReportQaResult(BaseModel):
     checks_run: int
     issues: list[QaIssue] = Field(default_factory=list)
     reviewed_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
+
+
+class HostAiAgentContribution(BaseModel):
+    """Records one AEGIS reasoning agent seat actively executed by a Host-AI parallel subagent."""
+
+    aegis_agent_id: str
+    host_subagent_role: str
+    summary: str
+    key_insights: list[str] = Field(default_factory=list)
+    duration_ms: float = 0.0
+
+
+class HostAiFindingEnrichment(BaseModel):
+    """Evidence-backed contextual enrichment from Host-AI parallel reasoning for one finding."""
+
+    finding_id: str
+    deep_root_cause_note: str | None = None
+    contextual_threat_note: str | None = None
+    stack_specific_patch_note: str | None = None
+    business_owner_note: str | None = None
+
+
+class HostAiOverlay(BaseModel):
+    """Structured Host-AI Parallel Takeover payload merged into AEGIS reports & QA Gate."""
+
+    operator_ai: str = "Antigravity Host AI (Parallel Subagents)"
+    execution_mode: str = "HOST_AI_PARALLEL_TAKEOVER"
+    agent_contributions: list[HostAiAgentContribution] = Field(default_factory=list)
+    finding_enrichments: list[HostAiFindingEnrichment] = Field(default_factory=list)
+    additional_threats: list[dict[str, Any]] = Field(default_factory=list)
+    additional_business_summary: str | None = None
+    qa_review_notes: list[str] = Field(default_factory=list)
+    lessons_learned: list[str] = Field(default_factory=list)
+    created_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
 
 
 class RemediationGuidance(BaseModel):

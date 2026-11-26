@@ -15,6 +15,7 @@ Format mengacu pada [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) dan
   - **Report A:** Business Owner & Executive Security Report (`*_business_owner.md/.html/.pdf`)
   - **Report B:** Technical Remediation & Security Intelligence Report (`*.md/.html/.json/.pdf`)
   - **Report C:** Internal AI Intelligence Report (`*_internal_ai.md/.html`, khusus operator)
+- **Host-AI Parallel Takeover Bridge (`src/aegis/routing/host_bridge.py`, `skills/aegis-host-ai-takeover/SKILL.md`):** Memungkinkan Host AI (Antigravity + 4 subagent spesialis paralel) mengisi langsung kursi reasoning agent AEGIS (`HOST_AI_PARALLEL`) tanpa membutuhkan LLM API/GPU lokal, lengkap dengan CLI `aegis apply-ai-overlay`, MCP tool `aegis_apply_host_ai_overlay`, sanitasi otomatis, persistensi pelajaran ke SQLite, dan verifikasi ulang 10-check QA Gate.
 
 ### Fixed
 - **Context-Aware Stack & Vendor Remediation (`src/aegis/intelligence/remediation.py`):** Memperbaiki cacat laporan V4 yang menyarankan `Nginx` pada target Firebase Hosting dan `_spf.google.com` pada target Hostinger+Firebase. Kini menggabungkan secara dinamis record SPF aktual klien, mencocokkan konfigurasi stack (`firebase.json` / `next.config.mjs` / `nginx.conf` / `.htaccess` / Cloudflare), serta melengkapi kompatibilitas layanan, prasyarat, dan rollback (`LL-007`).

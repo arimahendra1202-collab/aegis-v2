@@ -13,8 +13,9 @@ from aegis.auditors.external_adapters import ExternalToolHub
 from aegis.auditors.threat_intel import ThreatIntelEnricher
 from aegis.discovery.engine import evaluate_license
 from aegis.governance.contracts import load_contract_file
-from aegis.models import AgentTask, AuthorizationContract, DataHandlingPolicy
+from aegis.models import AgentTask, AuthorizationContract, DataHandlingPolicy, HostAiOverlay
 from aegis.orchestration.engine import AegisOrchestrator
+from aegis.routing.host_bridge import HostAiParallelBridge
 
 
 def create_mcp_server(root_dir: Path | None = None) -> FastMCP:
@@ -118,6 +119,25 @@ def create_mcp_server(root_dir: Path | None = None) -> FastMCP:
             "deferred_actions": [d.model_dump(mode="json") for d in out["deferred_actions"]],
             "report_files": out["report_files"],
         }
+
+    @mcp.tool()
+    def aegis_apply_host_ai_overlay(
+        report_json_path: str,
+        overlay: dict[str, Any],
+        include_pdf: bool = True,
+    ) -> dict[str, Any]:
+        """Menggabungkan hasil reasoning paralel dari Host AI (Antigravity Subagents) ke dalam laporan
+        AEGIS, menjalankan ulang 10-Check Independent QA Gate, menyimpan pelajaran ke SQLite, dan
+        memperbarui 3-Report System (A Business Owner, B Technical, C Internal AI)."""
+        orch = _orch()
+        ov = HostAiOverlay.model_validate(overlay)
+        return HostAiParallelBridge().apply_overlay(
+            Path(report_json_path),
+            ov,
+            include_pdf=include_pdf,
+            memory=orch.memory,
+            registry=orch.registry,
+        )
 
     @mcp.tool()
     def aegis_cve_intel(cve_id: str, online: bool = True) -> dict[str, Any]:

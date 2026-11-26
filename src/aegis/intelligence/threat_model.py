@@ -85,26 +85,39 @@ class ThreatModelingEngine:
         # 3. Elevation of Privilege / Information Disclosure — Browser Defense & Session Security
         browser_hits = _matching(("WEB-HDR-CSP-", "WEB-CSP-WEAK-", "WEB-COOKIE-", "WEB-HDR-CLICKJACKING", "WEB-CORS-"))
         if browser_hits:
+            has_csp_gap = any(f.finding_id.startswith(("WEB-HDR-CSP-", "WEB-CSP-WEAK-")) for f in browser_hits)
+            has_cookie_gap = any(f.finding_id.startswith("WEB-COOKIE-") for f in browser_hits)
+            has_clickjack_gap = any(f.finding_id == "WEB-HDR-CLICKJACKING" for f in browser_hits)
+            has_cors_gap = any(f.finding_id.startswith("WEB-CORS-") for f in browser_hits)
+            missing_ctrls: list[str] = []
+            if has_csp_gap:
+                missing_ctrls.append("Strict CSP (hash/nonce)")
+            if has_cookie_gap:
+                missing_ctrls.append("Cookie HttpOnly/Secure/SameSite")
+            if has_clickjack_gap:
+                missing_ctrls.append("frame-ancestors / X-Frame-Options")
+            if has_cors_gap:
+                missing_ctrls.append("Strict CORS Allowlist")
+            gap_text = ", ".join(missing_ctrls)
             scenarios.append(
                 ThreatScenario(
                     threat_id="TM-STRIDE-E-03",
                     stride_category="Elevation of Privilege / Information Disclosure",
-                    risk_domain="Session Security & Client-Side Defense-in-Depth",
-                    title="Pelemahan Pertahanan Browser terhadap Penyalahgunaan Sesi & UI Redress",
-                    affected_assets=[target_label, "User Browser Session & DOM"],
-                    trust_boundary="Untrusted Browser Content / Cross-Origin Sites <-> Authenticated User Session",
+                    risk_domain="Client-Side Defense-in-Depth & Browser Hardening",
+                    title="Pelemahan Pertahanan Browser terhadap Penyalahgunaan DOM & UI Redress",
+                    affected_assets=[target_label, "User Browser DOM & Client Context"],
+                    trust_boundary="Untrusted Browser Content / Cross-Origin Sites <-> User Browser Context",
                     conceptual_scenario=(
-                        "Absennya atau lemahnya CSP, atribut keamanan cookie (HttpOnly/SameSite/Secure), "
-                        "serta proteksi anti-clickjacking menghilangkan lapisan pertahanan sekunder browser "
-                        "jika di kemudian hari terdapat celah input atau skrip pihak ketiga."
+                        f"Kesenjangan kontrol teramati ({gap_text}) menghilangkan lapisan pertahanan sekunder browser "
+                        "jika di kemudian hari terdapat celah input, penyematan iframe asing, atau skrip pihak ketiga terkompromi."
                     ),
-                    failed_or_missing_controls=["Strict CSP (nonce/hash)", "Cookie HttpOnly/Secure/SameSite", "frame-ancestors / X-Frame-Options"],
-                    user_impact="Sesi akun pengguna lebih rentan disalahgunakan untuk aksi tidak sah atau pembacaan data sisi klien.",
-                    business_impact="Potensi pengambilalihan akun pengguna dan penyalahgunaan fitur sensitif.",
+                    failed_or_missing_controls=missing_ctrls,
+                    user_impact="Pengunjung lebih rentan terhadap manipulasi tampilan/DOM atau klik tidak disadari (UI redress).",
+                    business_impact="Potensi penyalahgunaan interaksi pengguna dan penurunan kepercayaan terhadap keamanan website.",
                     preventive_controls=[
-                        "Terapkan CSP ketat berbasis nonce/hash tanpa 'unsafe-inline'/'unsafe-eval'",
-                        "Kunci seluruh cookie sesi dengan HttpOnly; Secure; SameSite=Lax/Strict",
-                        "Tambahkan frame-ancestors 'none' dan validasi CORS origin secara eksplisit",
+                        "Terapkan CSP ketat berbasis hash (static hosting) atau nonce (SSR) tanpa 'unsafe-eval'",
+                        "Tambahkan X-Frame-Options: DENY dan CSP frame-ancestors 'none'",
+                        "Bila aplikasi menggunakan sesi/login (verifikasi Mode D), kunci cookie dengan HttpOnly; Secure; SameSite=Lax/Strict",
                     ],
                     evidence_backed=True,
                     related_finding_ids=[f.finding_id for f in browser_hits],

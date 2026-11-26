@@ -6,6 +6,7 @@ Runs automatically on public domains under MODE_A_PASSIVE_INTEL without requirin
 
 from __future__ import annotations
 
+import time
 from typing import Any
 from urllib.parse import urlparse
 
@@ -96,7 +97,9 @@ class PassiveIntelligenceAuditor:
             }
 
         if query_dns:
+            t_dns = time.perf_counter()
             dns_records = self._query_public_dns(domain)
+            dns_ms = round((time.perf_counter() - t_dns) * 1000, 1)
             resolved_any = bool(dns_records.get("A") or dns_records.get("AAAA") or dns_records.get("NS"))
             if resolved_any:
                 sources.append("Public DNS (dnspython)")
@@ -105,6 +108,7 @@ class PassiveIntelligenceAuditor:
                         tool_name="public_dns",
                         status="OK",
                         detail=f"A={len(dns_records.get('A', []))}, MX={len(dns_records.get('MX', []))}, TXT={len(dns_records.get('TXT', []))}",
+                        duration_ms=dns_ms,
                     )
                 )
             else:
@@ -113,6 +117,7 @@ class PassiveIntelligenceAuditor:
                         tool_name="public_dns",
                         status="FAILED",
                         detail=f"Tidak ada record A/AAAA/NS yang berhasil di-resolve untuk {domain}.",
+                        duration_ms=dns_ms,
                     )
                 )
             email_sec, dns_findings = self._evaluate_dns_posture(domain, dns_records)
@@ -124,21 +129,26 @@ class PassiveIntelligenceAuditor:
             )
 
         if query_ct:
+            t_ct = time.perf_counter()
             ct_subs, ct_err = self._query_crt_sh(domain)
+            ct_ms = round((time.perf_counter() - t_ct) * 1000, 1)
             if ct_err:
                 ct_status = f"FAILED ({ct_err})"
                 limitations.append(
                     f"Certificate Transparency (crt.sh) gagal diakses ({ct_err}); hasil CT berstatus TIDAK TERSEDIA, bukan 0 subdomain."
                 )
                 tool_statuses.append(
-                    ToolExecutionStatus(tool_name="crt_sh", status="FAILED", detail=ct_err)
+                    ToolExecutionStatus(tool_name="crt_sh", status="FAILED", detail=ct_err, duration_ms=ct_ms)
                 )
             else:
                 ct_status = f"OK ({len(ct_subs)} subdomain)"
                 sources.append("Certificate Transparency (crt.sh)")
                 tool_statuses.append(
                     ToolExecutionStatus(
-                        tool_name="crt_sh", status="OK", detail=f"{len(ct_subs)} subdomain unik teramati."
+                        tool_name="crt_sh",
+                        status="OK",
+                        detail=f"{len(ct_subs)} subdomain unik teramati.",
+                        duration_ms=ct_ms,
                     )
                 )
         else:

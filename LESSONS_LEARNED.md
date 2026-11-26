@@ -67,3 +67,12 @@ Berkas ini dikelola secara kolaboratif oleh engineer dan `ContinuousLearningAgen
 - **Pelajaran:** Rekomendasi teknis wajib terikat pada `WebsiteProfile` aktual, kegagalan tool tidak boleh disamakan dengan hasil nol, dan setiap laporan wajib lolos QA Review Gate otomatis sebelum diserahkan ke klien.
 - **Perbaikan Diterapkan:** Dibangun `scoring.py` (FIRST CVSS v3.1 + kalibrasi confidence), `remediation.py` (stack-matched & merge SPF aktual), `threat_scenario.py`, `business_explainer.py`, `coverage.py` (15 domain), `visuals.py` (inline SVG/Mermaid), `report_qa.py` (10-check QA Gate), serta 3-Report System (A Business Owner, B Technical, C Internal AI).
 - **Test Case Terkait:** `tests/test_v5_intelligence_qa_and_reports.py`
+
+## LL-008 — Host-AI Parallel Takeover (`aegis_qa_skeptic`) Menangkap Overclaim Template `TM-STRIDE-E-03` & Telemetri `duration_ms=0.0`
+- **Tanggal:** 2026-11-26
+- **Kategori:** `MULTI_AGENT_ADVERSARIAL_QA`
+- **Observasi:** Ketika 4 subagent AI paralel Antigravity mengambil alih kursi reasoning AEGIS pada bukti nyata `kiosmarketindonesia.id`, subagent adversarial QA (`aegis_qa_skeptic`) langsung menemukan bahwa (1) `TM-STRIDE-E-03` mencantumkan kegagalan `Cookie HttpOnly/Secure/SameSite` padahal respons HTTP tidak mengandung `Set-Cookie`, (2) `duration_ms` pada `ToolExecutionStatus` tercatat `0.0 ms`, dan (3) alamat RUA DMARC tidak seragam (`dmarc@` vs `security@`).
+- **Akar Penyebab:** Template statis pada `threat_model.py` belum menyaring kontrol yang gagal berdasarkan daftar temuan aktual, dan `passive_intel.py` belum mengukur durasi kueri DNS/CT dengan `perf_counter()`.
+- **Pelajaran:** Menjalankan subagent AI adversarial secara paralel di atas pemeriksaan deterministik berhasil menangkap bias template yang tidak terdeteksi oleh rule statis semata.
+- **Perbaikan Diterapkan:** Membangun `HostAiParallelBridge` (`src/aegis/routing/host_bridge.py`), memperbaiki `TM-STRIDE-E-03` agar strictly evidence-gated di `src/aegis/intelligence/threat_model.py`, mengukur `duration_ms` real di `src/aegis/auditors/passive_intel.py`, dan menyeragamkan `rua=mailto:dmarc@` di `src/aegis/intelligence/remediation.py`.
+- **Test Case Terkait:** `tests/test_v5_intelligence_qa_and_reports.py::test_host_ai_parallel_bridge_merges_overlay_and_passes_qa`

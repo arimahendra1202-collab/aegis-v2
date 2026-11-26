@@ -51,8 +51,11 @@ AEGIS V5 (`v0.5.0`) adalah platform intelijen dan audit keamanan multi-agent yan
 # 1. Sinkronisasi environment virtual Python 3.11 (ringan, tanpa Docker)
 uv sync --python 3.11
 
-# 2. Analisis Website Mendalam Otomatis (AEGIS V3/V4: Mode A + Mode B + STRIDE + Korelasi + Dual Executive/Technical PDF — tanpa kontrak pentest!)
+# 2. Analisis Website Mendalam Otomatis (AEGIS V5: Mode A + Mode B + CVSS v3.1 + 3-Report System + 10-Check QA Gate)
 uv run aegis analyze https://domain-anda.id --pdf
+
+# 2b. Host-AI Parallel Takeover (Antigravity 4 subagent paralel mengisi kursi reasoning AEGIS + QA Gate + regenerasi 3-Report PDF)
+uv run aegis apply-ai-overlay reports/aegis_report_intel-domain-anda-id.json data/host_ai_overlay.json --pdf
 
 # 3. Interaksi natural language (otomatis memilih Mode A + Mode B saat diberi URL)
 uv run aegis ask "Analisis website https://domain-anda.id secara mendalam dan buat laporan klien"

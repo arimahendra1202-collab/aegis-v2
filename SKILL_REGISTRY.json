@@ -39,6 +39,23 @@
       "security_review_status": "APPROVED",
       "status": "ACTIVE",
       "last_verified": "2026-11-26"
+    },
+    {
+      "skill_id": "skill.aegis-host-ai-takeover",
+      "name": "aegis-host-ai-takeover",
+      "path": "skills/aegis-host-ai-takeover/SKILL.md",
+      "version": "1.0.0",
+      "source": "internal_aegis",
+      "license": "MIT",
+      "required_permissions": ["read_findings", "read_reports", "write_reports", "write_memory_lessons"],
+      "required_capabilities": [
+        "cap.gov.scope_guardian",
+        "cap.intel.report_qa_gate"
+      ],
+      "prompt_injection_scan": "CLEAN",
+      "security_review_status": "APPROVED",
+      "status": "ACTIVE",
+      "last_verified": "2026-11-26"
     }
   ]
 }

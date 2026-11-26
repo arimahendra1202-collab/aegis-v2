@@ -541,6 +541,27 @@
       "last_verification_date": "2026-11-26",
       "integration_status": "ACTIVE",
       "rollback_procedure": "Bypass pemanggilan qa_gate.review() di reporting/generator.py."
+    },
+    {
+      "capability_id": "cap.routing.host_ai_parallel_bridge",
+      "name": "Host-AI Parallel Takeover Bridge (Antigravity Subagents)",
+      "description": "Menghubungkan subagent AI paralel dari Host AI (Antigravity) untuk mengisi kursi reasoning agent AEGIS secara langsung tanpa membutuhkan API/GPU eksternal, tetap ter-sanitasi, terverifikasi 10-check QA Gate, dan tersimpan di SQLite memory.",
+      "source": "internal_v5_bridge",
+      "repository_url": "local://src/aegis/routing/host_bridge.py",
+      "version": "0.5.1",
+      "commit": "local",
+      "license": "MIT",
+      "dependencies": [],
+      "permissions": ["read_findings", "write_reports", "write_memory_lessons"],
+      "input_schema": {"type": "object", "required": ["report_json_path", "overlay"]},
+      "output_schema": {"type": "object", "required": ["qa_result", "report_files", "active_host_ai_seats"]},
+      "installation_requirements": "Built-in pure Python 3.11 + Antigravity Skill `skills/aegis-host-ai-takeover/SKILL.md`.",
+      "security_review_status": "PASSED_UNIT_AND_QA_GATE_TESTS",
+      "benchmark_results": {"qa_gate_passed": true},
+      "known_limitations": ["Berjalan dalam mode kolaboratif dengan Host AI; saat model LLM lokal/API tersedia di masa depan, dapat beralih mulus ke HybridModelRouter Tier 1/2."],
+      "last_verification_date": "2026-11-26",
+      "integration_status": "ACTIVE",
+      "rollback_procedure": "Hapus pemanggilan apply-ai-overlay dan kembali ke Tier 0 Deterministik."
     }
   ]
 }

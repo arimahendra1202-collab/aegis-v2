@@ -106,6 +106,9 @@ BUSINESS_OWNER_HTML_TEMPLATE = (
 
   <h2>1. Ringkasan Kondisi Keamanan &amp; Visualisasi Postur</h2>
   <p>{{ business_summary }}</p>
+  {% if host_ai_meta and host_ai_meta.additional_business_summary %}
+  <div class="analogy"><strong>Analisis Konteks Bisnis (Tim AI Paralel):</strong> {{ host_ai_meta.additional_business_summary }}</div>
+  {% endif %}
   <div class="kpi-row">
     {% for sev in ['CRITICAL','HIGH','MEDIUM','LOW','INFO'] %}
     <div class="kpi sev-{{ sev }}"><div style="font-size:24px;font-weight:700">{{ counts[sev] }}</div><div style="font-size:12px">{{ sev }}</div></div>
@@ -462,7 +465,25 @@ INTERNAL_AI_HTML_TEMPLATE = (
   <h2>5. Memori, Anti-Repeat Error &amp; Registry</h2>
   <pre>{{ internal_ops_json }}</pre>
 
-  <h2>6. Rekomendasi Evolusi Sistem Berikutnya</h2>
+  {% if host_ai_meta %}
+  <h2>6. Host-AI Parallel Takeover (Antigravity Subagents)</h2>
+  <div class="card">
+    <p><strong>Operator AI:</strong> {{ host_ai_meta.operator_ai }} | <strong>Mode:</strong> <code>{{ host_ai_meta.execution_mode }}</code> | <strong>Kursi Agent Aktif:</strong> <code>{{ host_ai_meta.active_seats|join(', ') }}</code></p>
+    <ul>
+    {% for c in host_ai_meta.contributions %}
+      <li><strong>[{{ c.aegis_agent_id }}] {{ c.host_subagent_role }}:</strong> {{ c.summary }}
+        {% if c.key_insights %}<ul>{% for k in c.key_insights %}<li>{{ k }}</li>{% endfor %}</ul>{% endif %}
+      </li>
+    {% endfor %}
+    </ul>
+    {% if host_ai_meta.qa_review_notes %}
+    <h4>Catatan Adversarial QA Reviewer</h4>
+    <ul>{% for n in host_ai_meta.qa_review_notes %}<li>{{ n }}</li>{% endfor %}</ul>
+    {% endif %}
+  </div>
+  {% endif %}
+
+  <h2>{{ '7' if host_ai_meta else '6' }}. Rekomendasi Evolusi Sistem Berikutnya</h2>
   <ul>
   {% for rec in evolution_recommendations %}
     <li>{{ rec }}</li>
@@ -548,6 +569,7 @@ class ReportGenerator:
         coverage_matrix: list[SecurityCoverageItem] | None = None,
         qa_result: ReportQaResult | None = None,
         agent_telemetry: list[dict[str, Any]] | None = None,
+        host_ai_meta: dict[str, Any] | None = None,
         memory_stats: dict[str, Any] | None = None,
         repeat_error_stats: dict[str, Any] | None = None,
         registry_summary: dict[str, Any] | None = None,
@@ -647,6 +669,7 @@ class ReportGenerator:
             "threat_svgs": threat_svgs,
             "glossary": glossary,
             "agent_telemetry": agent_telemetry or [],
+            "host_ai_meta": host_ai_meta,
             "quality_metrics": q_metrics,
             "internal_ops_json": json.dumps(internal_ops, indent=2, ensure_ascii=False),
             "evolution_recommendations": self._build_evolution_recommendations(profile, qa_result, cov),
@@ -884,13 +907,24 @@ class ReportGenerator:
             "",
             "## 1. Ringkasan Untuk Pemilik Bisnis",
             ctx["business_summary"],
-            "",
-            "| Critical | High | Medium | Low | Info |",
-            "| :---: | :---: | :---: | :---: | :---: |",
-            f"| {ctx['counts']['CRITICAL']} | {ctx['counts']['HIGH']} | {ctx['counts']['MEDIUM']} | {ctx['counts']['LOW']} | {ctx['counts']['INFO']} |",
-            "",
-            "## 2. Penjelasan Masalah & Analogi Sehari-hari",
         ]
+        if ctx.get("host_ai_meta") and ctx["host_ai_meta"].get("additional_business_summary"):
+            lines.extend(
+                [
+                    "",
+                    f"> **Analisis Konteks Bisnis (Tim AI Paralel):** {ctx['host_ai_meta']['additional_business_summary']}",
+                ]
+            )
+        lines.extend(
+            [
+                "",
+                "| Critical | High | Medium | Low | Info |",
+                "| :---: | :---: | :---: | :---: | :---: |",
+                f"| {ctx['counts']['CRITICAL']} | {ctx['counts']['HIGH']} | {ctx['counts']['MEDIUM']} | {ctx['counts']['LOW']} | {ctx['counts']['INFO']} |",
+                "",
+                "## 2. Penjelasan Masalah & Analogi Sehari-hari",
+            ]
+        )
         if not ctx["findings"]:
             lines.append("Tidak ditemukan masalah keamanan pada cakupan yang diperiksa.")
         for idx, f in enumerate(ctx["findings"], start=1):
@@ -1010,10 +1044,27 @@ class ReportGenerator:
                 "```json",
                 ctx["internal_ops_json"],
                 "```",
-                "",
-                "## 6. Rekomendasi Evolusi Sistem Berikutnya",
             ]
         )
+        if ctx.get("host_ai_meta"):
+            hm = ctx["host_ai_meta"]
+            lines.extend(
+                [
+                    "",
+                    "## 6. Host-AI Parallel Takeover (Antigravity Subagents)",
+                    f"- **Operator AI:** {hm.get('operator_ai')} (`{hm.get('execution_mode')}`)",
+                    f"- **Kursi Agent Aktif:** `{', '.join(hm.get('active_seats') or [])}`",
+                ]
+            )
+            for c in hm.get("contributions") or []:
+                lines.append(f"- **[{c['aegis_agent_id']}] {c['host_subagent_role']}:** {c['summary']}")
+                for ins in c.get("key_insights") or []:
+                    lines.append(f"  - {ins}")
+            if hm.get("qa_review_notes"):
+                lines.append("- **Catatan Adversarial QA Reviewer:**")
+                for note in hm["qa_review_notes"]:
+                    lines.append(f"  - {note}")
+        lines.extend(["", f"## {'7' if ctx.get('host_ai_meta') else '6'}. Rekomendasi Evolusi Sistem Berikutnya"])
         for rec in ctx["evolution_recommendations"]:
             lines.append(f"- {rec}")
         lines.append("")
@@ -1039,6 +1090,7 @@ class ReportGenerator:
             "business_summary": ctx["business_summary"],
             "counts": ctx["counts"],
             "qa_result": ctx["qa_result"].model_dump(mode="json") if ctx["qa_result"] else None,
+            "host_ai_meta": ctx.get("host_ai_meta"),
             "profile": ctx["profile"].model_dump(mode="json") if ctx["profile"] else None,
             "findings": [f.model_dump(mode="json") for f in ctx["findings"]],
             "threats": [t.model_dump(mode="json") for t in ctx["threats"]],

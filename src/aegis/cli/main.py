@@ -19,8 +19,9 @@ from aegis.auditors.threat_intel import ThreatIntelEnricher
 from aegis.discovery.watch import TechnologyWatchEngine
 from aegis.governance.contracts import create_contract_template, load_contract_file
 from aegis.mcp_server import run_mcp_stdio
-from aegis.models import AgentTask, AuthorizationContract, DataHandlingPolicy
+from aegis.models import AgentTask, AuthorizationContract, DataHandlingPolicy, HostAiOverlay
 from aegis.orchestration.engine import AegisOrchestrator
+from aegis.routing.host_bridge import HostAiParallelBridge
 
 app = typer.Typer(
     name="aegis",
@@ -489,6 +490,43 @@ def analyze(
             f"Ditunda/Belum  : {len(out['deferred_actions'])} bagian (Non-Blocking)\n"
             f"3-Report Bundle (A Business Owner, B Technical, C Internal AI):\n{json.dumps(display_files, indent=2)}",
             title="AEGIS V5 Website Intelligence Selesai",
+        )
+    )
+
+
+@app.command("apply-ai-overlay")
+def apply_ai_overlay(
+    report_json: Annotated[Path, typer.Argument(exists=True, help="Path file report JSON hasil `aegis analyze`.")],
+    overlay_json: Annotated[Path, typer.Argument(exists=True, help="Path file JSON HostAiOverlay dari tim subagent AI paralel.")],
+    pdf: Annotated[bool, typer.Option("--pdf/--no-pdf", help="Regenerasi PDF untuk Report A & B.")] = True,
+    output_dir: Annotated[Path | None, typer.Option("--output-dir", "-o")] = None,
+) -> None:
+    """Gabungkan hasil reasoning paralel Host AI (Antigravity Subagents) ke laporan AEGIS V5 & jalankan QA Gate."""
+    orch = AegisOrchestrator()
+    ov = HostAiOverlay.model_validate_json(overlay_json.read_text(encoding="utf-8"))
+    res = HostAiParallelBridge().apply_overlay(
+        report_json.resolve(),
+        ov,
+        output_dir=output_dir.resolve() if output_dir else None,
+        include_pdf=pdf,
+        memory=orch.memory,
+        registry=orch.registry,
+    )
+    qa = res.get("qa_result") or {}
+    qa_lbl = "[green]PASS[/green]" if qa.get("passed") else "[red]FAIL[/red]"
+    display_files = {
+        k: v
+        for k, v in res["report_files"].items()
+        if k not in {"executive_markdown", "executive_html", "executive_pdf"}
+    }
+    console.print(
+        Panel.fit(
+            f"Engagement     : [bold]{res['engagement_id']}[/bold]\n"
+            f"Kursi AI Aktif : [cyan]{', '.join(res['active_host_ai_seats'])}[/cyan] (HOST_AI_PARALLEL)\n"
+            f"Temuan Diperkaya: [bold]{res['enriched_findings_count']}[/bold] | Lessons Stored: {res['lessons_stored']}\n"
+            f"QA Review Gate : {qa_lbl} ({qa.get('checks_run', 10)} checks, {len(qa.get('issues', []))} isu)\n"
+            f"3-Report Diperbarui:\n{json.dumps(display_files, indent=2)}",
+            title="AEGIS V5 Host-AI Parallel Takeover Selesai",
         )
     )
 

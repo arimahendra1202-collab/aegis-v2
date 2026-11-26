@@ -342,3 +342,84 @@ def test_sanitizer_is_idempotent_on_redacted_placeholders() -> None:
     # Documentation placeholders like `sessionid=<token>` must not trigger false secret leakage
     doc_check = san.sanitize("Set-Cookie: sessionid=<token>; HttpOnly; Secure")
     assert doc_check.secrets_redacted == 0
+
+
+def test_host_ai_parallel_bridge_merges_overlay_and_passes_qa(tmp_path: Path) -> None:
+    from aegis.discovery.engine import SkillInspector
+    from aegis.models import HostAiAgentContribution, HostAiFindingEnrichment, HostAiOverlay
+    from aegis.routing.host_bridge import HostAiParallelBridge
+
+    # 1. Verify Host-AI takeover SKILL.md passes SkillInspector cleanly (zero prompt injection)
+    skill_rep = SkillInspector().inspect_file(Path.cwd() / "skills" / "aegis-host-ai-takeover" / "SKILL.md")
+    assert skill_rep.valid_schema is True
+    assert skill_rep.prompt_injection_detected is False
+
+    # 2. Generate a baseline V5 report bundle then apply a parallel Host-AI overlay
+    root = Path.cwd()
+    for reg in ("CAPABILITY_REGISTRY.json", "SKILL_REGISTRY.json", "TOOL_REGISTRY.json"):
+        (tmp_path / reg).write_text((root / reg).read_text(encoding="utf-8"), encoding="utf-8")
+
+    server = socketserver.TCPServer(("127.0.0.1", 0), _FirebaseNextFixtureHandler)
+    port = server.server_address[1]
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        orch = AegisOrchestrator(tmp_path)
+        base = orch.run_website_intelligence(
+            f"http://127.0.0.1:{port}/",
+            output_dir=tmp_path / "base_reports",
+            query_dns=False,
+            query_ct=False,
+            dual_reports=True,
+            sandbox_localhost_only=True,
+        )
+        overlay = HostAiOverlay(
+            agent_contributions=[
+                HostAiAgentContribution(
+                    aegis_agent_id="root_cause_analysis",
+                    host_subagent_role="AEGIS Root Cause & Threat Analyst (Antigravity Parallel)",
+                    summary="Analisis akar penyebab mendalam selesai.",
+                    key_insights=["Next.js static export memerlukan pengujian CSP Report-Only."],
+                ),
+                HostAiAgentContribution(
+                    aegis_agent_id="remediation",
+                    host_subagent_role="AEGIS Remediation Architect (Antigravity Parallel)",
+                    summary="Panduan konfigurasi kontekstual selesai.",
+                    key_insights=["Terapkan header seragam di lapisan edge hosting."],
+                ),
+            ],
+            finding_enrichments=[
+                HostAiFindingEnrichment(
+                    finding_id="WEB-HDR-CSP-MISSING",
+                    deep_root_cause_note="Konfigurasi header edge belum mendefinisikan kebijakan CSP.",
+                    stack_specific_patch_note="Gunakan Report-Only di preview sebelum enforce.",
+                    business_owner_note="Perubahan ini cepat dan tidak mengganggu pengunjung.",
+                )
+            ],
+            additional_business_summary="Tim AI paralel menilai risiko jangka pendek terkendali bila header segera dipasang.",
+            qa_review_notes=["Verifikasi ulang setelah deploy staging."],
+            lessons_learned=["Host-AI Parallel Takeover menjaga kualitas reasoning saat LLM lokal belum tersedia."],
+        )
+        merged = HostAiParallelBridge().apply_overlay(
+            Path(base["report_files"]["json"]),
+            overlay,
+            output_dir=tmp_path / "merged_reports",
+            include_pdf=False,
+            memory=orch.memory,
+            registry=orch.registry,
+        )
+        assert merged["qa_result"]["passed"] is True
+        assert merged["enriched_findings_count"] == 1
+        assert merged["lessons_stored"] == 1
+        assert "root_cause_analysis" in merged["active_host_ai_seats"]
+
+        int_md = Path(merged["report_files"]["internal_ai_markdown"]).read_text(encoding="utf-8")
+        biz_md = Path(merged["report_files"]["business_owner_markdown"]).read_text(encoding="utf-8")
+        tech_md = Path(merged["report_files"]["markdown"]).read_text(encoding="utf-8")
+        assert "HOST_AI_PARALLEL" in int_md
+        assert "Host-AI Parallel Takeover" in int_md
+        assert "Tim AI paralel menilai risiko jangka pendek terkendali" in biz_md
+        assert "[Host-AI Deep Analysis]" in tech_md
+    finally:
+        server.shutdown()
+        server.server_close()
