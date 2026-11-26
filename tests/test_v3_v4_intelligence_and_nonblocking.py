@@ -158,6 +158,25 @@ def test_mode_a_dns_spf_dmarc_caa_and_infra_detection(tmp_path: Path) -> None:
     assert "Cloudflare DNS/CDN" in hint_names
     assert "Google Workspace Email" in hint_names
 
+    # Regression test: RFC 7208 duplicate SPF records MUST trigger DNS-SPF-MULTIPLE-PERMERROR
+    dup_records = {
+        "A": ["199.36.158.100"],
+        "NS": ["ns1.dns-parking.com."],
+        "MX": ["5 mx1.hostinger.com."],
+        "TXT": [
+            "v=spf1 include:_spf.firebaseemail.com ~all",
+            "v=spf1 include:_spf.mail.hostinger.com ~all",
+        ],
+        "CAA": [],
+        "DMARC_TXT": ["v=DMARC1; p=none"],
+    }
+    dup_email, dup_findings = auditor._evaluate_dns_posture("dup-spf.id", dup_records)
+    assert dup_email["spf_policy"] == "multiple_spf_permerror"
+    assert any(f.finding_id == "DNS-SPF-MULTIPLE-PERMERROR" for f in dup_findings)
+    dup_hints = {h.name for h in auditor._infer_infra_from_dns(dup_records)}
+    assert "Firebase Hosting" in dup_hints
+    assert "Hostinger DNS & Email" in dup_hints
+
 
 def test_v3_v4_end_to_end_website_intelligence_dual_reports_and_nl(tmp_path: Path) -> None:
     root = Path.cwd()

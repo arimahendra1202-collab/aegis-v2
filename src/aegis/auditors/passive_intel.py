@@ -139,7 +139,9 @@ class PassiveIntelligenceAuditor:
         caa_records = records.get("CAA", [])
 
         spf_policy = "missing"
-        if spf_records:
+        if len(spf_records) > 1:
+            spf_policy = "multiple_spf_permerror"
+        elif spf_records:
             spf_text = spf_records[0].lower()
             if "+all" in spf_text:
                 spf_policy = "permissive_plus_all"
@@ -176,7 +178,30 @@ class PassiveIntelligenceAuditor:
         if not (records.get("A") or records.get("AAAA") or records.get("NS")):
             return email_sec, findings
 
-        if not spf_records or spf_policy == "permissive_plus_all":
+        if len(spf_records) > 1:
+            findings.append(
+                AegisFinding(
+                    finding_id="DNS-SPF-MULTIPLE-PERMERROR",
+                    title=f"Konflik Record DNS SPF Ganda ({len(spf_records)} Record v=spf1 — RFC 7208 PermError)",
+                    affected_component=f"DNS TXT {domain}",
+                    sanitized_evidence=" | ".join(spf_records),
+                    validation_status=FindingStatus.CONFIRMED,
+                    confidence=0.99,
+                    severity=Severity.MEDIUM,
+                    cwe_id="CWE-290",
+                    cvss_score=5.3,
+                    asvs_ref="RFC 7208 Section 3.2 / OWASP ASVS 5.0 V13.1",
+                    root_cause="Domain mempublikasikan lebih dari satu record TXT `v=spf1` terpisah, yang melanggar RFC 7208 dan menyebabkan evaluasi SPF berakhir `PermError` di server email penerima.",
+                    root_cause_category=RootCauseCategory.CONFIGURATION,
+                    root_cause_confidence=0.99,
+                    user_impact="Email resmi (mis. verifikasi/notifikasi) berisiko masuk folder spam atau gagal verifikasi, sekaligus melemahkan proteksi anti-spoofing.",
+                    business_impact="Gangguan deliverability email transaksi/bisnis dan kegagalan alignment DMARC.",
+                    remediation="Gabungkan seluruh mekanisme `include:` ke dalam SATU record TXT `v=spf1` tunggal saja, lalu hapus record duplikatnya.",
+                    retest_plan=f"Kueri DNS TXT `{domain}` dan pastikan hanya ada tepat 1 record `v=spf1` valid.",
+                    source_capability=CAPABILITY_ID,
+                )
+            )
+        elif not spf_records or spf_policy == "permissive_plus_all":
             findings.append(
                 AegisFinding(
                     finding_id="DNS-SPF-MISSING-OR-WEAK",
@@ -303,6 +328,24 @@ class PassiveIntelligenceAuditor:
                     name="Google Search Console Verified",
                     category="Domain Verification",
                     evidence="TXT google-site-verification",
+                    confidence=0.95,
+                )
+            )
+        if "hosting-site=" in txt_blob or "199.36.158.100" in records.get("A", []) or "firebase" in txt_blob:
+            hints.append(
+                TechnologySignal(
+                    name="Firebase Hosting",
+                    category="Cloud Hosting / Edge CDN",
+                    evidence="DNS A=199.36.158.100 / TXT firebase/hosting-site",
+                    confidence=0.98,
+                )
+            )
+        if "hostinger" in mx_blob or "dns-parking.com" in ns_blob:
+            hints.append(
+                TechnologySignal(
+                    name="Hostinger DNS & Email",
+                    category="DNS / Email Infrastructure",
+                    evidence=f"NS={records.get('NS', [])[:2]}, MX={records.get('MX', [])[:2]}",
                     confidence=0.95,
                 )
             )

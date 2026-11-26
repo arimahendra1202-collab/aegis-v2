@@ -49,3 +49,12 @@ Berkas ini dikelola secara kolaboratif oleh engineer dan `ContinuousLearningAgen
 - **Pelajaran:** Gunakan batas jarak L2 ketat (`<= 1.20`, cosine $\ge 0.28$) untuk pencarian hibrida FTS5 + vector, serta gunakan token sintetis non-allowlist untuk uji regresi deteksi secret.
 - **Perbaikan Diterapkan:** Menyesuaikan threshold `sqlite-vec` di `src/aegis/memory/store.py` dan memperbarui fixture uji di `tests/test_phase5_adapters_mcp_and_vec.py`.
 - **Test Case Terkait:** `tests/test_memory_and_routing.py::test_five_layer_memory_and_client_isolation`, `tests/test_phase5_adapters_mcp_and_vec.py::test_external_adapters_bandit_gitleaks_syft_real_execution`
+
+## LL-006 — Deteksi Konflik Record DNS SPF Ganda (RFC 7208 PermError) & Firebase Hosting Fingerprint
+- **Tanggal:** 2026-11-26
+- **Kategori:** `DETECTION_COVERAGE_IMPROVEMENT`
+- **Observasi:** Analisis pasif langsung terhadap situs nyata menemukan dua record TXT `v=spf1` terpisah (pelanggaran RFC 7208 Section 3.2 yang menyebabkan `PermError`), namun auditor DNS awal hanya memeriksa `spf_records[0]` sehingga mengira SPF valid.
+- **Akar Penyebab:** Validasi SPF hanya mengecek keberadaan record pertama tanpa memeriksa `len(spf_records) > 1`.
+- **Pelajaran:** Evaluasi DNS SPF wajib memeriksa duplikasi record `v=spf1` selain sintaks `+all`/`~all`/`-all`.
+- **Perbaikan Diterapkan:** Menambahkan deteksi `DNS-SPF-MULTIPLE-PERMERROR` serta fingerprinting Firebase Hosting & Hostinger di `src/aegis/auditors/passive_intel.py`, otomatis terhubung ke `CORR-04-EMAIL-SPOOFING`.
+- **Test Case Terkait:** `tests/test_v3_v4_intelligence_and_nonblocking.py::test_mode_a_dns_spf_dmarc_caa_and_infra_detection`
