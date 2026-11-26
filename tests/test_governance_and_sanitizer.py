@@ -152,3 +152,25 @@ def test_sanitizer_detects_prompt_injection_and_redacts_secrets() -> None:
     envelope = sanitizer.wrap_for_llm("http_response_body", raw)
     assert envelope["trust_level"] == "UNTRUSTED_EXTERNAL_DATA"
     assert envelope["prompt_injection_flagged"] is True
+
+
+def test_audit_hash_chain_thread_safe_under_parallel_agents(tmp_path: Path) -> None:
+    from concurrent.futures import ThreadPoolExecutor
+
+    guardian = _make_guardian(tmp_path)
+    contract = _make_contract(tmp_path, max_requests_per_minute=100)
+
+    def _call(idx: int) -> None:
+        guardian.authorize(
+            contract,
+            f"https://app.contoh.test/item/{idx}",
+            "passive_http",
+            "cap.audit.passive_http_headers",
+        )
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        list(pool.map(_call, range(20)))
+
+    valid, count = guardian.verify_audit_chain()
+    assert valid is True
+    assert count == 20

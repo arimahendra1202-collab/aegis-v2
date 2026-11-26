@@ -1,0 +1,161 @@
+"""AEGIS V2 FastMCP Server — Defensive Security Tools & Skills-over-MCP Resource Provider."""
+
+from __future__ import annotations
+
+import json
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+from fastmcp import FastMCP
+
+from aegis.auditors.external_adapters import ExternalToolHub
+from aegis.discovery.engine import evaluate_license
+from aegis.models import AgentTask, AuthorizationContract, DataHandlingPolicy
+from aegis.orchestration.engine import AegisOrchestrator
+
+
+def create_mcp_server(root_dir: Path | None = None) -> FastMCP:
+    """Creates a configured FastMCP server backed by AEGIS Scope Guardian & Registries."""
+    mcp = FastMCP(
+        name="AEGIS V2 Defensive Security Intelligence Server",
+        instructions=(
+            "Server MCP defensif untuk AEGIS V2. Semua aksi audit wajib berada dalam cakupan "
+            "AuthorizationContract, hanya mengeksekusi capability berstatus APPROVED/ACTIVE, "
+            "dan mensanitasi seluruh data eksternal."
+        ),
+    )
+
+    def _orch() -> AegisOrchestrator:
+        return AegisOrchestrator(root_dir or Path.cwd())
+
+    @mcp.tool()
+    def aegis_status() -> dict[str, Any]:
+        """Mengembalikan status 16 agent, registry, external scanner availability, memori, dan audit chain."""
+        orch = _orch()
+        hub = ExternalToolHub(orch.guardian)
+        chain_ok, chain_n = orch.guardian.verify_audit_chain()
+        return {
+            "agents_count": len(orch.agents),
+            "registry": orch.registry.summary(),
+            "memory": orch.memory.stats(),
+            "kill_switch_active": orch.guardian.is_kill_switch_active(),
+            "audit_chain_valid": chain_ok,
+            "audit_chain_entries": chain_n,
+            "external_scanners": [t.__dict__ for t in hub.probe_installed()],
+        }
+
+    @mcp.tool()
+    def aegis_discover_candidate(
+        name: str, source: str = "pypi", register: bool = False
+    ) -> dict[str, Any]:
+        """Mengevaluasi kandidat open-source secara live dari PyPI, NPM, atau GitHub (versi, lisensi, skor)."""
+        orch = _orch()
+        res = orch.run_agent(
+            "autonomous_discovery",
+            AgentTask(
+                task_id=f"mcp-discover-{name}",
+                goal=f"Discover {name} from {source}",
+                payload={"name": name, "source": source, "register": register},
+            ),
+        )
+        return {"success": res.success, "summary": res.summary, "data": res.data}
+
+    @mcp.tool()
+    def aegis_inspect_skill(skill_path: str) -> dict[str, Any]:
+        """Memeriksa keamanan dan schema SKILL.md (deteksi prompt injection & pola shell berbahaya)."""
+        orch = _orch()
+        res = orch.run_agent(
+            "skill_acquisition",
+            AgentTask(
+                task_id="mcp-inspect-skill",
+                goal=f"Inspect skill at {skill_path}",
+                payload={"skill_path": skill_path},
+            ),
+        )
+        return {"success": res.success, "summary": res.summary, "data": res.data}
+
+    @mcp.tool()
+    def aegis_check_license(spdx_id: str) -> dict[str, Any]:
+        """Memvalidasi kepatuhan lisensi SPDX terhadap kebijakan permissive-core AEGIS V2."""
+        compliant, note = evaluate_license(spdx_id)
+        return {"spdx_id": spdx_id, "compliant": compliant, "note": note}
+
+    @mcp.tool()
+    def aegis_search_memory(
+        query: str, layer: str | None = None, mode: str = "hybrid", limit: int = 5
+    ) -> list[dict[str, Any]]:
+        """Mencari pengetahuan terverifikasi di 5-layer SQLite memory (FTS5 + sqlite-vec hybrid)."""
+        orch = _orch()
+        return orch.memory.search(query, layer=layer, mode=mode, limit=limit)
+
+    @mcp.tool()
+    def aegis_audit_local_authorized(
+        source_path: str,
+        engagement_id: str,
+        authorized_by: str,
+        use_external_scanners: bool = True,
+    ) -> dict[str, Any]:
+        """Menjalankan audit defensif lokal (SAST, secret hygiene, SCA, Bandit/Gitleaks/OSV/Syft)
+        pada direktori lokal yang diotorisasi."""
+        orch = _orch()
+        resolved = Path(source_path).resolve()
+        now = datetime.now(UTC)
+        contract = AuthorizationContract(
+            engagement_id=engagement_id,
+            client_name=f"Authorized Local Audit ({resolved.name})",
+            authorized_by=authorized_by,
+            valid_from=now - timedelta(minutes=1),
+            valid_until=now + timedelta(hours=1),
+            allowed_hosts=[],
+            allowed_local_roots=[str(resolved)],
+            allowed_methods=["sast", "sca", "secret_scan"],
+            data_handling=DataHandlingPolicy(allow_external_llm=False),
+        )
+        out = orch.run_audit_pipeline(
+            contract,
+            source_path=resolved,
+            use_external_scanners=use_external_scanners,
+        )
+        return {
+            "engagement_id": out["engagement_id"],
+            "findings_count": len(out["findings"]),
+            "findings": [f.model_dump(mode="json") for f in out["findings"][:50]],
+            "report_files": out["report_files"],
+            "external_tools_used": out.get("external_tools_used", []),
+        }
+
+    # --- Skills over MCP Resources ---
+    @mcp.resource("skill://index")
+    def list_verified_skills() -> str:
+        """Daftar skill berstatus APPROVED/ACTIVE yang aman untuk disajikan melalui MCP."""
+        orch = _orch()
+        active_skills = [
+            s
+            for s in orch.registry.list_skills()
+            if str(s.get("status", "")).upper() in {"APPROVED", "ACTIVE"}
+        ]
+        return json.dumps({"active_skills": active_skills}, indent=2, ensure_ascii=False)
+
+    @mcp.resource("skill://{skill_name}/SKILL.md")
+    def get_verified_skill_markdown(skill_name: str) -> str:
+        """Menyajikan isi SKILL.md hanya jika skill berstatus APPROVED/ACTIVE di SKILL_REGISTRY.json."""
+        orch = _orch()
+        for skill in orch.registry.list_skills():
+            if skill.get("name") == skill_name:
+                status = str(skill.get("status", "DISCOVERED")).upper()
+                if status not in {"APPROVED", "ACTIVE"}:
+                    raise PermissionError(
+                        f"Skill '{skill_name}' berstatus '{status}' dan diblokir oleh Skill Gate."
+                    )
+                path = (orch.root_dir / str(skill["path"])).resolve()
+                return path.read_text(encoding="utf-8")
+        raise FileNotFoundError(f"Skill '{skill_name}' tidak ditemukan di SKILL_REGISTRY.json.")
+
+    return mcp
+
+
+def run_mcp_stdio(root_dir: Path | None = None) -> None:
+    """Starts the AEGIS V2 FastMCP server over stdio transport."""
+    server = create_mcp_server(root_dir)
+    server.run()

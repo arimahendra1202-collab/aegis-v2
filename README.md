@@ -45,22 +45,37 @@ AEGIS V2 adalah platform intelijen dan audit keamanan multi-agent yang dirancang
 # 1. Sinkronisasi environment virtual Python 3.11 (ringan, tanpa Docker)
 uv sync --python 3.11
 
-# 2. Lihat status sistem, registry, dan 16 agent terdaftar
+# 2. Lihat status sistem, registry, scanner eksternal, dan 16 agent terdaftar
 uv run aegis status
+uv run aegis tools
 
-# 3. Jalankan discovery teknologi live terhadap PyPI / NPM / GitHub / OpenSSF Scorecard
+# 3. Jalankan discovery teknologi live & Technology Watch (Phase 11)
 uv run aegis discover "fastmcp" --source pypi
+uv run aegis watch
 
 # 4. Periksa keamanan sebuah file SKILL.md sebelum diadopsi
 uv run aegis inspect-skill skills/passive-web-audit/SKILL.md
 
-# 5. Jalankan benchmark aman pada fixture sandbox lokal 127.0.0.1 (auto-teardown)
+# 5. Jalankan audit lokal defensif (Built-in SAST + Bandit + Gitleaks + Syft SBOM + OSV)
+uv run aegis audit-local src --engagement-id self-audit --external
+
+# 6. Jalankan server FastMCP (Skills over MCP & Defensive Tools)
+uv run aegis mcp-serve --show-config
+uv run aegis mcp-serve
+
+# 7. Jalankan benchmark aman pada fixture sandbox lokal 127.0.0.1 (auto-teardown)
 uv run aegis benchmark
 
-# 6. Interaksi natural language operator (Bahasa Indonesia / Inggris)
-uv run aegis ask "Tampilkan status registry dan cek kesiapan 16 agent"
+# 8. Kalibrasi Phase 7 OWASP Juice Shop (on-demand Docker, terikat 127.0.0.1:3000)
+# docker compose -f docker-compose.sandbox.yml up -d
+# uv run aegis sandbox-audit http://127.0.0.1:3000/
+# docker compose -f docker-compose.sandbox.yml down
 
-# 7. Jalankan seluruh automated test suite & linter
+# 9. Interaksi natural language operator (satu-kali & sesi interaktif REPL)
+uv run aegis ask "Tampilkan status registry dan cek kesiapan 16 agent"
+uv run aegis chat
+
+# 10. Jalankan seluruh automated test suite & linter
 uv run pytest -v
 uv run ruff check src tests
 ```

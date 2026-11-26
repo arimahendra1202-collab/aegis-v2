@@ -1,10 +1,14 @@
-"""5-Layer SQLite Persistent Memory Engine with Client Tenant Isolation."""
+"""5-Layer SQLite Persistent Memory Engine with Hybrid FTS5 + sqlite-vec Semantic Search
+and Strict Client Tenant Isolation."""
 
 from __future__ import annotations
 
 import hashlib
 import json
+import math
+import re
 import sqlite3
+import struct
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -12,17 +16,47 @@ from typing import Any
 from aegis.models import BenchmarkMetrics, ReflectionRecord
 
 VALID_LAYERS = frozenset({"short_term", "long_term", "episodic", "semantic", "procedural"})
+EMBEDDING_DIM = 128
+TOKEN_RE = re.compile(r"[a-z0-9_.-]{2,}")
+
+
+def _local_hash_embedding(text: str, dim: int = EMBEDDING_DIM) -> list[float]:
+    """Deterministic lightweight local hashing + character trigram embedding (0 GPU, 0 model download)."""
+    vec = [0.0] * dim
+    lowered = text.lower()
+    tokens = TOKEN_RE.findall(lowered)
+    features: list[str] = list(tokens)
+    for tok in tokens:
+        if len(tok) >= 4:
+            for i in range(len(tok) - 2):
+                features.append(f"3g:{tok[i : i + 3]}")
+    for feat in features:
+        digest = hashlib.blake2b(feat.encode("utf-8"), digest_size=8).digest()
+        val = int.from_bytes(digest, "little")
+        idx = val % dim
+        sign = 1.0 if (val & 1) == 0 else -1.0
+        vec[idx] += sign
+    norm = math.sqrt(sum(x * x for x in vec))
+    if norm > 0.0:
+        vec = [x / norm for x in vec]
+    return vec
+
+
+def _pack_float32(vec: list[float]) -> bytes:
+    return struct.pack(f"<{len(vec)}f", *vec)
 
 
 class AegisMemoryStore:
-    """Stores short-term, long-term, episodic, semantic, and procedural memory in SQLite WAL.
-    Client engagement data is strictly segregated into per-engagement directories."""
+    """Stores short-term, long-term, episodic, semantic, and procedural memory in SQLite WAL
+    with hybrid FTS5 lexical + sqlite-vec vector retrieval. Client engagement artifacts are
+    strictly isolated under data/client_data/<engagement_id>/."""
 
     def __init__(self, db_path: Path | None = None, client_data_dir: Path | None = None) -> None:
         base = Path.cwd().resolve()
         self.db_path = db_path or (base / "data" / "aegis.db")
         self.client_data_dir = client_data_dir or (base / "data" / "client_data")
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        self.vec_enabled = False
         self._init_schema()
 
     def _connect(self) -> sqlite3.Connection:
@@ -30,6 +64,15 @@ class AegisMemoryStore:
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA journal_mode=WAL;")
         conn.execute("PRAGMA foreign_keys=ON;")
+        try:
+            import sqlite_vec
+
+            conn.enable_load_extension(True)
+            sqlite_vec.load(conn)
+            conn.enable_load_extension(False)
+            self.vec_enabled = True
+        except Exception:
+            self.vec_enabled = False
         return conn
 
     def _init_schema(self) -> None:
@@ -88,6 +131,24 @@ class AegisMemoryStore:
                 );
                 """
             )
+            if self.vec_enabled:
+                conn.execute(
+                    f"""
+                    CREATE VIRTUAL TABLE IF NOT EXISTS memory_vec USING vec0(
+                        entry_id INTEGER PRIMARY KEY,
+                        embedding float[{EMBEDDING_DIM}]
+                    );
+                    """
+                )
+
+    def _upsert_vector(self, conn: sqlite3.Connection, row_id: int, text: str) -> None:
+        if not self.vec_enabled:
+            return
+        blob = _pack_float32(_local_hash_embedding(text))
+        conn.execute("DELETE FROM memory_vec WHERE entry_id = ?", (row_id,))
+        conn.execute(
+            "INSERT INTO memory_vec (entry_id, embedding) VALUES (?, ?)", (row_id, blob)
+        )
 
     def put(
         self,
@@ -104,21 +165,24 @@ class AegisMemoryStore:
         now = datetime.now(UTC).isoformat()
         digest = hashlib.sha256(f"{topic}::{content}".encode()).hexdigest()
         tags_json = json.dumps(tags or [], ensure_ascii=False)
+        embed_text = f"{topic} {content} {' '.join(tags or [])}"
         with self._connect() as conn:
             existing = conn.execute(
                 "SELECT id, version FROM memory_entries WHERE layer = ? AND content_hash = ?",
                 (layer, digest),
             ).fetchone()
             if existing:
+                row_id = int(existing["id"])
                 conn.execute(
                     """
                     UPDATE memory_entries
                     SET version = ?, confidence = ?, source = ?, tags_json = ?, updated_at = ?
                     WHERE id = ?
                     """,
-                    (existing["version"] + 1, confidence, source, tags_json, now, existing["id"]),
+                    (existing["version"] + 1, confidence, source, tags_json, now, row_id),
                 )
-                return int(existing["id"])
+                self._upsert_vector(conn, row_id, embed_text)
+                return row_id
             cur = conn.execute(
                 """
                 INSERT INTO memory_entries
@@ -127,38 +191,98 @@ class AegisMemoryStore:
                 """,
                 (layer, digest, topic, content, source, confidence, tags_json, now, now),
             )
-            return int(cur.lastrowid or 0)
+            row_id = int(cur.lastrowid or 0)
+            self._upsert_vector(conn, row_id, embed_text)
+            return row_id
 
     def search(
-        self, query: str, *, layer: str | None = None, limit: int = 10
+        self,
+        query: str,
+        *,
+        layer: str | None = None,
+        limit: int = 10,
+        mode: str = "hybrid",
     ) -> list[dict[str, Any]]:
         safe_q = " ".join(tok for tok in query.replace('"', " ").split() if tok)
         if not safe_q:
             return []
+
+        fts_rows: list[dict[str, Any]] = []
+        vec_rows: list[dict[str, Any]] = []
+
         with self._connect() as conn:
-            if layer:
-                rows = conn.execute(
+            if mode in {"fts", "hybrid"}:
+                try:
+                    if layer:
+                        rows = conn.execute(
+                            """
+                            SELECT m.* FROM memory_entries m
+                            JOIN memory_fts f ON f.rowid = m.id
+                            WHERE memory_fts MATCH ? AND m.layer = ?
+                            ORDER BY m.confidence DESC, m.updated_at DESC
+                            LIMIT ?
+                            """,
+                            (safe_q, layer, limit * 2),
+                        ).fetchall()
+                    else:
+                        rows = conn.execute(
+                            """
+                            SELECT m.* FROM memory_entries m
+                            JOIN memory_fts f ON f.rowid = m.id
+                            WHERE memory_fts MATCH ?
+                            ORDER BY m.confidence DESC, m.updated_at DESC
+                            LIMIT ?
+                            """,
+                            (safe_q, limit * 2),
+                        ).fetchall()
+                    fts_rows = [dict(r) for r in rows]
+                except sqlite3.OperationalError:
+                    fts_rows = []
+
+            if mode in {"vector", "hybrid"} and self.vec_enabled:
+                q_blob = _pack_float32(_local_hash_embedding(safe_q))
+                raw_vec = conn.execute(
                     """
-                    SELECT m.* FROM memory_entries m
-                    JOIN memory_fts f ON f.rowid = m.id
-                    WHERE memory_fts MATCH ? AND m.layer = ?
-                    ORDER BY m.confidence DESC, m.updated_at DESC
+                    SELECT entry_id, distance
+                    FROM memory_vec
+                    WHERE embedding MATCH ?
+                    ORDER BY distance
                     LIMIT ?
                     """,
-                    (safe_q, layer, limit),
+                    (q_blob, limit * 3),
                 ).fetchall()
-            else:
-                rows = conn.execute(
-                    """
-                    SELECT m.* FROM memory_entries m
-                    JOIN memory_fts f ON f.rowid = m.id
-                    WHERE memory_fts MATCH ?
-                    ORDER BY m.confidence DESC, m.updated_at DESC
-                    LIMIT ?
-                    """,
-                    (safe_q, limit),
-                ).fetchall()
-        return [dict(r) for r in rows]
+                for vr in raw_vec:
+                    if float(vr["distance"]) > 1.20:
+                        continue
+                    ent = conn.execute(
+                        "SELECT * FROM memory_entries WHERE id = ?", (vr["entry_id"],)
+                    ).fetchone()
+                    if ent and (layer is None or ent["layer"] == layer):
+                        item = dict(ent)
+                        item["vector_distance"] = round(float(vr["distance"]), 4)
+                        vec_rows.append(item)
+
+        # Reciprocal Rank Fusion (RRF) across FTS5 + sqlite-vec results
+        scores: dict[int, float] = {}
+        by_id: dict[int, dict[str, Any]] = {}
+        for rank, row in enumerate(fts_rows, start=1):
+            rid = int(row["id"])
+            by_id[rid] = row
+            scores[rid] = scores.get(rid, 0.0) + 1.0 / (20 + rank)
+        for rank, row in enumerate(vec_rows, start=1):
+            rid = int(row["id"])
+            by_id.setdefault(rid, row)
+            if "vector_distance" in row:
+                by_id[rid]["vector_distance"] = row["vector_distance"]
+            scores[rid] = scores.get(rid, 0.0) + 1.0 / (25 + rank)
+
+        ordered_ids = sorted(scores, key=lambda i: scores[i], reverse=True)[:limit]
+        results = []
+        for rid in ordered_ids:
+            entry = dict(by_id[rid])
+            entry["rrf_score"] = round(scores[rid], 5)
+            results.append(entry)
+        return results
 
     def record_reflection(self, record: ReflectionRecord) -> int:
         with self._connect() as conn:
@@ -209,6 +333,11 @@ class AegisMemoryStore:
 
     def clear_short_term(self) -> int:
         with self._connect() as conn:
+            if self.vec_enabled:
+                conn.execute(
+                    "DELETE FROM memory_vec WHERE entry_id IN "
+                    "(SELECT id FROM memory_entries WHERE layer = 'short_term')"
+                )
             cur = conn.execute("DELETE FROM memory_entries WHERE layer = 'short_term'")
             return cur.rowcount
 
@@ -234,6 +363,7 @@ class AegisMemoryStore:
             benches = conn.execute("SELECT COUNT(*) AS cnt FROM benchmark_runs").fetchone()["cnt"]
         return {
             "db_path": str(self.db_path),
+            "vec_enabled": self.vec_enabled,
             "layers": counts,
             "lessons_learned": lessons,
             "benchmark_runs": benches,

@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "aegis-v2"
-version = "0.1.0"
+version = "0.2.0"
 description = "AEGIS V2 — Autonomous Self-Improving Multi-Agent Defensive Security Intelligence System"
 readme = "README.md"
 requires-python = ">=3.11,<3.14"
@@ -15,6 +15,10 @@ dependencies = [
     "jinja2>=3.1.6,<4.0",
     "typer>=0.15.0",
     "rich>=13.9.0",
+    "fastmcp>=3.0",
+    "bandit>=1.9",
+    "pip-audit>=2.10",
+    "sqlite-vec>=0.1.6",
 ]
 
 [dependency-groups]

@@ -1,0 +1,18 @@
+# Phase 7 Local Sandbox Calibration Target — OWASP Juice Shop (MIT)
+# Strictly bound to 127.0.0.1 (never exposed to LAN) with memory limit for 15.4 GB RAM host.
+# Start ONLY during active sandbox calibration and stop immediately afterward:
+#   docker compose -f docker-compose.sandbox.yml up -d
+#   uv run aegis sandbox-audit http://127.0.0.1:3000/
+#   docker compose -f docker-compose.sandbox.yml down
+
+services:
+  juice-shop:
+    image: bkimminich/juice-shop:v20.4.0
+    container_name: aegis-sandbox-juice-shop
+    ports:
+      - "127.0.0.1:3000:3000"
+    mem_limit: 512m
+    cpus: "1.0"
+    restart: "no"
+    security_opt:
+      - no-new-privileges:true

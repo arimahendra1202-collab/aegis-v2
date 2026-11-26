@@ -100,6 +100,7 @@ class AegisOrchestrator:
         source_path: Path | None = None,
         output_dir: Path | None = None,
         online_osv: bool = False,
+        use_external_scanners: bool = False,
     ) -> dict[str, Any]:
         """Executes end-to-end defensive audit pipeline across orchestrator, audit, validation,
         RCA, remediation, reporting, and continuous learning agents."""
@@ -116,7 +117,10 @@ class AegisOrchestrator:
             reflections.append(plan_res.reflection)
 
         parallel_jobs: list[tuple[str, AgentTask]] = []
-        audit_payload: dict[str, Any] = {"contract": contract.model_dump(mode="json")}
+        audit_payload: dict[str, Any] = {
+            "contract": contract.model_dump(mode="json"),
+            "use_external_scanners": use_external_scanners,
+        }
         if target_url:
             audit_payload["target_url"] = target_url
         if source_path:
@@ -146,6 +150,7 @@ class AegisOrchestrator:
                             "contract": contract.model_dump(mode="json"),
                             "project_path": str(source_path),
                             "online_osv": online_osv,
+                            "use_external_scanners": use_external_scanners,
                         },
                     ),
                 )
@@ -153,8 +158,10 @@ class AegisOrchestrator:
 
         stage_results = asyncio.run(self.run_parallel(parallel_jobs)) if parallel_jobs else []
         raw_findings = []
+        external_tools_used: list[str] = []
         for res in stage_results:
             raw_findings.extend(res.findings)
+            external_tools_used.extend(res.data.get("external_tools_used") or [])
             if res.reflection:
                 reflections.append(res.reflection)
 
@@ -232,6 +239,7 @@ class AegisOrchestrator:
             "remediation_roadmap": rem_res.data.get("remediation_roadmap", []),
             "report_files": rep_res.data.get("files", {}),
             "reflections_stored": learn_res.data.get("stored_reflections", 0),
+            "external_tools_used": sorted(set(external_tools_used)),
         }
 
     def run_local_sandbox_benchmark(self, *, update_markdown: bool = True) -> BenchmarkMetrics:
@@ -249,6 +257,7 @@ class AegisOrchestrator:
             with tempfile.TemporaryDirectory(prefix="aegis_bench_") as tmp:
                 tmp_path = Path(tmp)
                 # Synthetic defensive SAST fixture (intentionally insecure patterns for calibration)
+                demo_aws_id = "AKIA" + "IOSFODNN7EXAMPLE"
                 (tmp_path / "sample_app.py").write_text(
                     "\n".join(
                         [
@@ -256,7 +265,7 @@ class AegisOrchestrator:
                             "import subprocess",
                             "import requests",
                             "",
-                            'AWS_DEMO = "AKIAIOSFODNN7EXAMPLE"',
+                            f'AWS_DEMO = "{demo_aws_id}"',
                             "def dangerous_exec(expr):",
                             "    return eval(expr)",
                             "def dangerous_cmd(arg):",

@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any
 
 from aegis.agents.base import AgentContext, BaseAgent
+from aegis.auditors.external_adapters import ExternalToolHub
 from aegis.auditors.local_sast import LocalSastAuditor
 from aegis.auditors.passive_tls import PassiveTlsInspector
 from aegis.auditors.passive_web import PassiveWebAuditor
@@ -251,17 +252,41 @@ class SupplyChainSecurityAgent(BaseAgent):
 
     def execute(self, ctx: AgentContext, task: AgentTask) -> AgentResult:
         auditor = SupplyChainAuditor(ctx.guardian)
+        hub = ExternalToolHub(ctx.guardian)
         findings: list[AegisFinding] = []
-        data: dict[str, Any] = {}
+        data: dict[str, Any] = {"external_tools_used": []}
         if "project_path" in task.payload and "contract" in task.payload:
             contract = AuthorizationContract.model_validate(task.payload["contract"])
+            proj_path = Path(str(task.payload["project_path"]))
             res = auditor.audit_project(
-                Path(str(task.payload["project_path"])),
+                proj_path,
                 contract,
                 online_osv=bool(task.payload.get("online_osv", False)),
             )
             findings.extend(res["findings"])  # type: ignore[arg-type]
             data["manifest_audit"] = {k: v for k, v in res.items() if k != "findings"}
+
+            if bool(task.payload.get("use_external_scanners", False)):
+                syft_res = hub.run_syft_sbom(proj_path, contract)
+                if syft_res.get("available"):
+                    data["external_tools_used"].append("syft")
+                    data["syft_sbom_components"] = syft_res.get("components_count", 0)
+                    sbom_comps = list(syft_res.get("components") or [])
+                    findings.extend(
+                        auditor.audit_license_list(
+                            [c for c in sbom_comps if c.get("license") not in {"", "UNKNOWN"}]
+                        )
+                    )
+                if bool(task.payload.get("online_osv", False)):
+                    osv_res = hub.run_osv_scanner(proj_path, contract)
+                    if osv_res.get("available"):
+                        data["external_tools_used"].append("osv-scanner")
+                        findings.extend(osv_res.get("findings") or [])
+                    pip_res = hub.run_pip_audit(proj_path, contract)
+                    if pip_res.get("available"):
+                        data["external_tools_used"].append("pip-audit")
+                        findings.extend(pip_res.get("findings") or [])
+
         if "components" in task.payload:
             findings.extend(auditor.audit_license_list(list(task.payload["components"])))
         return AgentResult(
@@ -269,7 +294,7 @@ class SupplyChainSecurityAgent(BaseAgent):
             role=self.role,
             task_id=task.task_id,
             success=True,
-            summary=f"Supply chain review selesai ({len(findings)} temuan).",
+            summary=f"Supply chain review selesai ({len(findings)} temuan, tools={data['external_tools_used']}).",
             data=data,
             findings=findings,
         )
@@ -328,11 +353,24 @@ class SecurityAuditAgent(BaseAgent):
             meta["passive_tls"] = {k: v for k, v in tls_res.items() if k != "findings"}
 
         if "source_path" in task.payload:
-            sast_res = LocalSastAuditor(ctx.guardian).scan_directory(
-                Path(str(task.payload["source_path"])), contract
-            )
+            src_dir = Path(str(task.payload["source_path"]))
+            sast_res = LocalSastAuditor(ctx.guardian).scan_directory(src_dir, contract)
             findings.extend(sast_res["findings"])  # type: ignore[arg-type]
             meta["local_sast"] = {k: v for k, v in sast_res.items() if k != "findings"}
+
+            if bool(task.payload.get("use_external_scanners", False)):
+                hub = ExternalToolHub(ctx.guardian)
+                ext_used: list[str] = []
+                bandit_res = hub.run_bandit(src_dir, contract)
+                if bandit_res.get("available"):
+                    ext_used.append("bandit")
+                    findings.extend(bandit_res.get("findings") or [])
+                if "secret_scan" in contract.allowed_methods:
+                    gl_res = hub.run_gitleaks(src_dir, contract)
+                    if gl_res.get("available"):
+                        ext_used.append("gitleaks")
+                        findings.extend(gl_res.get("findings") or [])
+                meta["external_tools_used"] = ext_used
 
         return AgentResult(
             agent_id=self.agent_id,

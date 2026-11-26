@@ -13,14 +13,14 @@
 | **Phase 1** | Technology Discovery | **DONE** | < 150 MB RAM / 0 Disk / \$0 | Riset & verifikasi live (PyPI/NPM/GitHub/Scorecard) selesai; matriks kandidat lengkap. |
 | **Phase 2** | Gap Analysis | **DONE** | 0 / 0 / \$0 | Pemisahan tegas komponen Reuse vs Adapt vs Build beserta mitigasi lisensi (AGPL `sslyze`, Semgrep Rules). |
 | **Phase 3** | Architecture & Governance | **DONE** | 0 / ~1 MB / \$0 | `ARCHITECTURE.md`, `SECURITY_POLICY.md`, 3 Registry JSON, dan 15 artefak inti terversioning di Git. |
-| **Phase 4** | Capability Acquisition & Core Prototype | **IN PROGRESS (MVP Ready)** | < 200 MB RAM / ~120 MB venv / \$0 (Tier 0) | Paket `aegis` + 16 agent contracts + Scope Guardian + Discovery Engine + Passive Web/TLS/SAST/SCA + Reporting + `pytest` lulus 100%. |
-| **Phase 5** | Orchestration & MCP Integration | **PLANNED** | < 350 MB RAM / ~250 MB / \$0–\$5/bln | Integrasi adapter `FastMCP`, `PydanticAI`, dan external CLI adapters (`osv-scanner`, `trivy`, `gitleaks`, `opengrep`, `syft`, `bandit`). |
-| **Phase 6** | Persistent Memory & Continuous Learning | **IN PROGRESS (Core Ready)** | < 100 MB RAM / ~50 MB SQLite / \$0 | 5-layer SQLite memory aktif + penambahan opsional `sqlite-vec` untuk pencarian semantik lokal + auto-generation test case dari error. |
-| **Phase 7** | Sandbox Testing (Local Lab) | **PLANNED** | 1,5–2,5 GB RAM (saat Docker aktif) / ~1,5 GB image / \$0 | Pengujian kalibrasi di OWASP Juice Shop lokal (`127.0.0.1:3000`) menggunakan kontrak sandbox terisolasi. |
-| **Phase 8** | Benchmark & Regression Calibration | **IN PROGRESS (Baseline Ready)** | < 250 MB RAM / ~20 MB / \$0 | Benchmark otomatis mengukur Precision, Recall, FP rate, Latency, dan Memory pada fixture lokal & OWASP Juice Shop; tercatat di `BENCHMARK_REPORT.md`. |
-| **Phase 9** | Conversational Operator Interface | **IN PROGRESS (CLI Ready)** | < 200 MB RAM / ~50 MB / Sesuai Tier | CLI natural language (`aegis ask` / `aegis chat`) + opsional antarmuka web lokal ringan dengan approval gates interaktif. |
+| **Phase 4** | Capability Acquisition & Core Prototype | **DONE** | < 200 MB RAM / ~120 MB venv / \$0 (Tier 0) | Paket `aegis` + 16 agent contracts + Scope Guardian + Discovery Engine + Passive Web/TLS/SAST/SCA + Reporting + `pytest` lulus 100%. |
+| **Phase 5** | Orchestration, External Adapters & MCP | **DONE** | < 250 MB RAM / ~220 MB / \$0 (Tier 0) | `FastMCP v4.2.6` (*Skills over MCP*) + SARIF 2.1.0 + `bandit`, `pip-audit`, `osv-scanner`, `syft`, `gitleaks` terintegrasi & lulus uji. |
+| **Phase 6** | Persistent Memory & Continuous Learning | **DONE** | < 100 MB RAM / ~50 MB SQLite / \$0 | 5-layer SQLite memory + **`sqlite-vec v0.1.9`** hybrid search (RRF) + refleksi otomatis & isolasi klien aktif. |
+| **Phase 7** | Sandbox Testing (Local Lab) | **READY (`docker-compose.sandbox.yml`)** | 512 MB container (saat Docker aktif) / \$0 | Siap dijalankan on-demand terhadap OWASP Juice Shop `v20.4.0` (`127.0.0.1:3000`) melalui `aegis sandbox-audit`. |
+| **Phase 8** | Benchmark & Regression Calibration | **DONE (Baseline)** | < 150 MB RAM / ~20 MB / \$0 | Benchmark otomatis Precision/Recall/FPR/Latency/Memory + 4 guardrail blocks + audit hash-chain tercatat di `BENCHMARK_REPORT.md`. |
+| **Phase 9** | Conversational Operator Interface | **DONE (CLI + REPL)** | < 150 MB RAM / ~50 MB / Sesuai Tier | CLI natural language (`aegis ask`, `aegis chat`) + `PrivacyGatedLLMAdapter` (siap `9router`). |
 | **Phase 10** | Authorized Client Deployment Readiness | **PLANNED** | < 500 MB RAM / per engagement / Sesuai Tier | Checklist pra-engagement, enkripsi artefak klien, prosedur retensi/penghapusan data, dan export PDF siap klien. |
-| **Phase 11** | Continuous Evolution & Tech Watch | **PLANNED** | < 150 MB RAM (terjadwal mingguan) / minimal / \$0 | Jadwal `aegis watch` mingguan mengecek rilis baru, CVE dependensi internal, dan membuat `UPGRADE_PROPOSALS.md` secara otomatis. |
+| **Phase 11** | Continuous Evolution & Tech Watch | **DONE (CLI Ready)** | < 150 MB RAM / minimal / \$0 | `aegis watch` mengecek drift versi & lisensi live secara berkala; siap dijadwalkan mingguan via `/schedule`. |
 
 ---
 

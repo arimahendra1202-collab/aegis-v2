@@ -6,6 +6,7 @@ import hashlib
 import ipaddress
 import json
 import os
+import threading
 import time
 from collections import defaultdict, deque
 from datetime import UTC, datetime
@@ -37,6 +38,7 @@ class AuthorizationScopeGuardian:
         self.root_dir = registry.root_dir
         self.audit_log_path = audit_log_path or (self.root_dir / "data" / "audit_log.jsonl")
         self.kill_switch_path = kill_switch_path or (self.root_dir / "KILL_SWITCH")
+        self._lock = threading.Lock()
         self._rate_windows: dict[str, deque[float]] = defaultdict(deque)
         self._last_hash = self._load_last_hash()
 
@@ -57,23 +59,24 @@ class AuthorizationScopeGuardian:
 
     def _record_audit(self, decision: AuthorizationDecision) -> str:
         self.audit_log_path.parent.mkdir(parents=True, exist_ok=True)
-        payload = {
-            "timestamp": decision.timestamp.isoformat(),
-            "engagement_id": decision.engagement_id,
-            "allowed": decision.allowed,
-            "reason": decision.reason,
-            "target": decision.target,
-            "method": decision.method,
-            "capability_id": decision.capability_id,
-            "prev_hash": self._last_hash,
-        }
-        canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"))
-        entry_hash = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
-        payload["entry_hash"] = entry_hash
-        with self.audit_log_path.open("a", encoding="utf-8") as fh:
-            fh.write(json.dumps(payload, ensure_ascii=False) + "\n")
-        self._last_hash = entry_hash
-        return entry_hash
+        with self._lock:
+            payload = {
+                "timestamp": decision.timestamp.isoformat(),
+                "engagement_id": decision.engagement_id,
+                "allowed": decision.allowed,
+                "reason": decision.reason,
+                "target": decision.target,
+                "method": decision.method,
+                "capability_id": decision.capability_id,
+                "prev_hash": self._last_hash,
+            }
+            canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"))
+            entry_hash = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+            payload["entry_hash"] = entry_hash
+            with self.audit_log_path.open("a", encoding="utf-8") as fh:
+                fh.write(json.dumps(payload, ensure_ascii=False) + "\n")
+            self._last_hash = entry_hash
+            return entry_hash
 
     def verify_audit_chain(self) -> tuple[bool, int]:
         """Verifies integrity of the SHA-256 hash chain in audit_log.jsonl."""
@@ -221,12 +224,14 @@ class AuthorizationScopeGuardian:
         if not cap_ok:
             return self._deny(contract, target, method, capability_id, cap_msg)
 
-        # Rate limit (sliding 60-second window)
-        now_mono = time.monotonic()
-        window = self._rate_windows[contract.engagement_id]
-        while window and now_mono - window[0] > 60.0:
-            window.popleft()
-        if len(window) >= contract.max_requests_per_minute:
+        # Rate limit (sliding 60-second window) + target validation under thread safety
+        with self._lock:
+            now_mono = time.monotonic()
+            window = self._rate_windows[contract.engagement_id]
+            while window and now_mono - window[0] > 60.0:
+                window.popleft()
+            rate_exceeded = len(window) >= contract.max_requests_per_minute
+        if rate_exceeded:
             return self._deny(
                 contract,
                 target,
@@ -244,7 +249,8 @@ class AuthorizationScopeGuardian:
         if err:
             return self._deny(contract, target, method, capability_id, err)
 
-        window.append(now_mono)
+        with self._lock:
+            self._rate_windows[contract.engagement_id].append(time.monotonic())
         decision = AuthorizationDecision(
             allowed=True,
             reason="Otorisasi valid: kontrak, scope, rate limit, dan status capability terpenuhi.",

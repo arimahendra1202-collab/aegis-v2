@@ -1,7 +1,7 @@
 {
   "schema_version": "2.0.0",
   "registry_name": "AEGIS Tool & MCP Registry",
-  "last_updated": "2026-11-26T13:05:00+07:00",
+  "last_updated": "2026-11-26T13:30:00+07:00",
   "tools": [
     {
       "tool_id": "tool.runtime.uv",
@@ -59,9 +59,71 @@
       "kind": "python_mcp_framework",
       "version": "4.2.6",
       "license": "Apache-2.0",
-      "installed_locally": false,
-      "source_url": "https://github.com/jlowin/fastmcp",
-      "status": "VERIFIED"
+      "installed_locally": true,
+      "source_url": "https://github.com/PrefectHQ/fastmcp",
+      "status": "ACTIVE"
+    },
+    {
+      "tool_id": "tool.memory.sqlite_vec",
+      "name": "sqlite-vec",
+      "kind": "sqlite_vector_extension",
+      "version": "0.1.9",
+      "license": "MIT OR Apache-2.0",
+      "installed_locally": true,
+      "source_url": "https://github.com/asg017/sqlite-vec",
+      "status": "ACTIVE"
+    },
+    {
+      "tool_id": "tool.sast.bandit",
+      "name": "Bandit",
+      "kind": "python_sast",
+      "version": "1.9.4",
+      "license": "Apache-2.0",
+      "installed_locally": true,
+      "source_url": "https://github.com/PyCQA/bandit",
+      "status": "ACTIVE"
+    },
+    {
+      "tool_id": "tool.sca.pip_audit",
+      "name": "pip-audit",
+      "kind": "python_sca",
+      "version": "2.10.1",
+      "license": "Apache-2.0",
+      "installed_locally": true,
+      "source_url": "https://github.com/pypa/pip-audit",
+      "status": "ACTIVE"
+    },
+    {
+      "tool_id": "tool.sca.osv_scanner",
+      "name": "OSV-Scanner",
+      "kind": "cli_scanner",
+      "version": "2.7.1",
+      "license": "Apache-2.0",
+      "installed_locally": true,
+      "openssf_scorecard": 8.6,
+      "source_url": "https://github.com/google/osv-scanner",
+      "status": "ACTIVE"
+    },
+    {
+      "tool_id": "tool.sbom.syft",
+      "name": "Syft",
+      "kind": "cli_sbom",
+      "version": "1.57.2",
+      "license": "Apache-2.0",
+      "installed_locally": true,
+      "openssf_scorecard": 8.9,
+      "source_url": "https://github.com/anchore/syft",
+      "status": "ACTIVE"
+    },
+    {
+      "tool_id": "tool.secrets.gitleaks",
+      "name": "Gitleaks",
+      "kind": "cli_secret_scanner",
+      "version": "8.30.1",
+      "license": "MIT",
+      "installed_locally": true,
+      "source_url": "https://github.com/gitleaks/gitleaks",
+      "status": "ACTIVE"
     },
     {
       "tool_id": "tool.agent.pydantic_ai",
@@ -104,28 +166,6 @@
       "status": "VERIFIED"
     },
     {
-      "tool_id": "tool.sca.osv_scanner",
-      "name": "OSV-Scanner",
-      "kind": "cli_scanner",
-      "version": "2.7.1",
-      "license": "Apache-2.0",
-      "installed_locally": false,
-      "openssf_scorecard": 8.6,
-      "source_url": "https://github.com/google/osv-scanner",
-      "status": "VERIFIED"
-    },
-    {
-      "tool_id": "tool.sbom.syft",
-      "name": "Syft",
-      "kind": "cli_sbom",
-      "version": "1.57.2",
-      "license": "Apache-2.0",
-      "installed_locally": false,
-      "openssf_scorecard": 8.9,
-      "source_url": "https://github.com/anchore/syft",
-      "status": "VERIFIED"
-    },
-    {
       "tool_id": "tool.sast.opengrep",
       "name": "OpenGrep",
       "kind": "cli_sast",
@@ -134,26 +174,6 @@
       "installed_locally": false,
       "source_url": "https://github.com/opengrep/opengrep",
       "status": "UNDER_REVIEW"
-    },
-    {
-      "tool_id": "tool.sast.bandit",
-      "name": "Bandit",
-      "kind": "python_sast",
-      "version": "1.9.4",
-      "license": "Apache-2.0",
-      "installed_locally": false,
-      "source_url": "https://github.com/PyCQA/bandit",
-      "status": "VERIFIED"
-    },
-    {
-      "tool_id": "tool.secrets.gitleaks",
-      "name": "Gitleaks",
-      "kind": "cli_secret_scanner",
-      "version": "8.30.1",
-      "license": "MIT",
-      "installed_locally": false,
-      "source_url": "https://github.com/gitleaks/gitleaks",
-      "status": "VERIFIED"
     },
     {
       "tool_id": "tool.api.spectral",
