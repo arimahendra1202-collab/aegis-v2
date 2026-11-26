@@ -1,0 +1,31 @@
+# Python / uv
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+
+# Runtime state & client confidential data (NEVER commit client artifacts)
+data/*.db
+data/*.db-wal
+data/*.db-shm
+data/*.jsonl
+data/client_data/
+reports/*.html
+reports/*.json
+reports/*.md
+reports/*.pdf
+KILL_SWITCH
+
+# Secrets & environment
+.env
+.env.*
+*.pem
+*.key
+
+# OS / IDE
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

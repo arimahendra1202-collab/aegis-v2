@@ -1,0 +1,44 @@
+{
+  "schema_version": "2.0.0",
+  "registry_name": "AEGIS Skill Registry",
+  "spec_standard": "Agent Skills SKILL.md (Progressive Disclosure)",
+  "last_updated": "2026-11-26T13:05:00+07:00",
+  "skills": [
+    {
+      "skill_id": "skill.passive-web-audit",
+      "name": "passive-web-audit",
+      "path": "skills/passive-web-audit/SKILL.md",
+      "version": "1.0.0",
+      "source": "internal_aegis",
+      "license": "MIT",
+      "required_permissions": ["audit_passive_web", "audit_tls"],
+      "required_capabilities": [
+        "cap.gov.scope_guardian",
+        "cap.audit.passive_http_headers",
+        "cap.audit.passive_tls_inspect"
+      ],
+      "prompt_injection_scan": "CLEAN",
+      "security_review_status": "APPROVED",
+      "status": "ACTIVE",
+      "last_verified": "2026-11-26"
+    },
+    {
+      "skill_id": "skill.supply-chain-review",
+      "name": "supply-chain-review",
+      "path": "skills/supply-chain-review/SKILL.md",
+      "version": "1.0.0",
+      "source": "internal_aegis",
+      "license": "MIT",
+      "required_permissions": ["read_manifests", "net_vuln_intel", "read_repo_local"],
+      "required_capabilities": [
+        "cap.gov.scope_guardian",
+        "cap.audit.supply_chain_sca",
+        "cap.audit.local_sast_secrets"
+      ],
+      "prompt_injection_scan": "CLEAN",
+      "security_review_status": "APPROVED",
+      "status": "ACTIVE",
+      "last_verified": "2026-11-26"
+    }
+  ]
+}
