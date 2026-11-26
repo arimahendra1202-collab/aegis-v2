@@ -19,6 +19,8 @@ Seluruh dependensi inti dipilih agar **ringan, prebuilt wheel di Windows 11, dan
 | `sqlite-vec` | `0.1.9` | Ekstensi pencarian vektor lokal SQLite (0 GPU, 0 daemon) | MIT OR Apache-2.0 | PyPI (2026-03-31) |
 | `bandit` | `1.9.4` | Python AST SAST adapter (`cap.ext.bandit`) | Apache-2.0 | PyPI (2026-02-25) |
 | `pip-audit` | `2.10.1` | Python SCA dependency vulnerability adapter (`cap.ext.pip_audit`) | Apache-2.0 | PyPI (2026-06-10) |
+| `dnspython` | `2.9.2` | Mode A Passive DNS, SPF, DMARC, & CAA intelligence (`cap.audit.passive_domain_intel`) | ISC | PyPI (2026-11-03) |
+| `beautifulsoup4` | `4.15.0` | Mode B Deep Website HTML/Tech/SRI/Auth/Privacy parser (`cap.audit.deep_website_analysis`) | MIT | PyPI (2026-06-07) |
 
 ## 2. External CLI Scanners (Terpasang via Scoop — SHA-256 Hash Verified)
 

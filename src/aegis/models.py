@@ -1,4 +1,4 @@
-"""Core Pydantic v2 domain models for AEGIS V2."""
+"""Core Pydantic v2 domain models for AEGIS V2 / V3 / V4."""
 
 from __future__ import annotations
 
@@ -25,10 +25,44 @@ PRODUCTION_EXECUTABLE_STATUSES: frozenset[CapabilityStatus] = frozenset(
 )
 
 
+class OperationMode(StrEnum):
+    MODE_A_PASSIVE_INTEL = "MODE_A_PASSIVE_INTEL"
+    MODE_B_DEEP_WEBSITE = "MODE_B_DEEP_WEBSITE"
+    MODE_C_AUTHORIZED_ACTIVE = "MODE_C_AUTHORIZED_ACTIVE"
+    MODE_D_DEEP_ROOT_CAUSE = "MODE_D_DEEP_ROOT_CAUSE"
+
+
 class FindingStatus(StrEnum):
     CONFIRMED = "CONFIRMED"
+    POTENTIAL = "POTENTIAL"
+    INFORMATIONAL = "INFORMATIONAL"
+    NOT_ASSESSED = "NOT_ASSESSED"
+    # Backward-compatible V2 aliases
     INDICATION = "INDICATION"
     HYPOTHESIS = "HYPOTHESIS"
+
+
+class PatchStatus(StrEnum):
+    OPEN = "OPEN"
+    MITIGATED = "MITIGATED"
+    PATCHED = "PATCHED"
+    VERIFIED = "VERIFIED"
+    REOPENED = "REOPENED"
+
+
+class RootCauseCategory(StrEnum):
+    ARCHITECTURE_DESIGN = "architecture_design"
+    IMPLEMENTATION = "implementation"
+    CONFIGURATION = "configuration"
+    INSECURE_DEPENDENCY = "insecure_dependency"
+    BACKEND_VALIDATION = "backend_validation"
+    AUTHENTICATION_DESIGN = "authentication_design"
+    AUTHORIZATION_DESIGN = "authorization_design"
+    BUSINESS_LOGIC = "business_logic"
+    DEPLOYMENT = "deployment"
+    MISSING_AUTOMATED_TESTING = "missing_automated_testing"
+    MISSING_MONITORING = "missing_monitoring"
+    IDENTITY_MANAGEMENT = "identity_management"
 
 
 class Severity(StrEnum):
@@ -72,7 +106,9 @@ class AuthorizationContract(BaseModel):
     allowed_local_roots: list[str] = Field(default_factory=list)
     allowed_methods: list[str] = Field(
         default_factory=lambda: [
+            "passive_intel",
             "passive_http",
+            "deep_website_observe",
             "tls_inspect",
             "sast",
             "sca",
@@ -112,6 +148,8 @@ class AuthorizationContract(BaseModel):
 
 class AuthorizationDecision(BaseModel):
     allowed: bool
+    deferred: bool = False
+    mode: OperationMode = OperationMode.MODE_B_DEEP_WEBSITE
     reason: str
     engagement_id: str
     target: str
@@ -121,27 +159,153 @@ class AuthorizationDecision(BaseModel):
     audit_entry_hash: str = ""
 
 
+class DeferredAction(BaseModel):
+    """Records an action safely paused/deferred without blocking permitted analysis."""
+
+    mode: OperationMode
+    action: str
+    target: str
+    method: str
+    capability_id: str
+    reason: str
+    authorization_needed: str
+    timestamp: datetime = Field(default_factory=lambda: datetime.now(UTC))
+
+
+class RemediationGuidance(BaseModel):
+    """V4 5-Layer Remediation Intelligence plus defensive code & verification criteria."""
+
+    immediate_mitigation: str
+    permanent_remediation: str
+    defense_in_depth: str
+    monitoring_and_detection: str
+    regression_prevention: str
+    defensive_code_guidance: str | None = None
+    verification_criteria: str
+    residual_risk: str
+    official_references: list[str] = Field(default_factory=list)
+
+
 class AegisFinding(BaseModel):
-    """Structured security finding satisfying Section 13 root-cause & validation rules."""
+    """Structured V2/V3/V4 security finding covering all 22 client security report fields."""
 
     finding_id: str
     title: str
     affected_component: str
     sanitized_evidence: str
-    validation_status: FindingStatus = FindingStatus.INDICATION
+    validation_status: FindingStatus = FindingStatus.POTENTIAL
     confidence: float = Field(ge=0.0, le=1.0)
     severity: Severity
     cwe_id: str | None = None
     cve_ids: list[str] = Field(default_factory=list)
     cvss_score: float | None = Field(default=None, ge=0.0, le=10.0)
     asvs_ref: str | None = None
+    # V4 Deep Vulnerability & Root Cause Intelligence
+    problem_description: str = ""
+    failed_security_control: str = ""
     root_cause: str = "Memerlukan analisis lanjutan berdasarkan bukti teknis."
+    root_cause_category: RootCauseCategory = RootCauseCategory.CONFIGURATION
+    root_cause_confidence: float = Field(default=0.75, ge=0.0, le=1.0)
+    conceptual_risk_scenario: str = ""
+    user_impact: str = "Berpotensi memengaruhi keamanan atau privasi pengguna akhir."
     business_impact: str = "Memerlukan penilaian konteks bisnis."
+    related_finding_ids: list[str] = Field(default_factory=list)
+    # V2 + V4 5-Layer Remediation & Patch Validation
     remediation: str = "Terapkan praktik hardening standar OWASP."
+    remediation_layers: RemediationGuidance | None = None
     retest_plan: str = "Ulangi pemeriksaan setelah perbaikan diterapkan."
+    patch_status: PatchStatus = PatchStatus.OPEN
+    residual_risk: str = "Risiko residual rendah setelah kontrol perbaikan terverifikasi."
+    official_references: list[str] = Field(default_factory=list)
     additional_info_needed: str | None = None
+    assessment_limitations: str = (
+        "Temuan didasarkan pada bukti yang dapat diakses dalam ruang lingkup dan mode pengujian saat ini."
+    )
     source_capability: str
     metadata: dict[str, Any] = Field(default_factory=dict)
+
+
+class TechnologySignal(BaseModel):
+    name: str
+    category: str
+    version: str | None = None
+    evidence: str
+    confidence: float = Field(default=0.85, ge=0.0, le=1.0)
+    outdated_indication: bool = False
+    note: str = ""
+
+
+class WebsiteProfile(BaseModel):
+    """Structured Mode A + Mode B Website Intelligence Profile."""
+
+    target_url: str
+    domain: str
+    final_url: str = ""
+    http_status: int | None = None
+    redirect_chain: list[str] = Field(default_factory=list)
+    http_to_https_enforced: bool | None = None
+    dns_records: dict[str, list[str]] = Field(default_factory=dict)
+    email_security: dict[str, Any] = Field(default_factory=dict)
+    ct_subdomains_count: int = 0
+    ct_sample_subdomains: list[str] = Field(default_factory=list)
+    tech_stack: list[TechnologySignal] = Field(default_factory=list)
+    tls_summary: dict[str, Any] = Field(default_factory=dict)
+    headers_observed: dict[str, str] = Field(default_factory=dict)
+    robots_txt_present: bool | None = None
+    security_txt_present: bool | None = None
+    observable_auth_mechanisms: list[str] = Field(default_factory=list)
+    privacy_signals: list[str] = Field(default_factory=list)
+    public_api_docs: list[str] = Field(default_factory=list)
+    sources_consulted: list[str] = Field(default_factory=list)
+    limitations: list[str] = Field(default_factory=list)
+
+
+class ThreatScenario(BaseModel):
+    """Conceptual STRIDE / OWASP Threat Modeling scenario (strictly defensive, never exploit guide)."""
+
+    threat_id: str
+    stride_category: str
+    risk_domain: str
+    title: str
+    affected_assets: list[str] = Field(default_factory=list)
+    trust_boundary: str
+    conceptual_scenario: str
+    failed_or_missing_controls: list[str] = Field(default_factory=list)
+    user_impact: str
+    business_impact: str
+    preventive_controls: list[str] = Field(default_factory=list)
+    evidence_backed: bool = False
+    related_finding_ids: list[str] = Field(default_factory=list)
+    severity: Severity = Severity.MEDIUM
+
+
+class RiskCorrelation(BaseModel):
+    """Cross-finding Risk Correlation distinguishing proven vs hypothetical relationships."""
+
+    correlation_id: str
+    title: str
+    related_finding_ids: list[str]
+    trust_boundary: str
+    relationship_status: str  # PROVEN or HYPOTHESIS
+    combined_severity: Severity
+    amplification_explanation: str
+    compensating_controls: list[str] = Field(default_factory=list)
+    mitigation_priority: str
+
+
+class PatchValidationResult(BaseModel):
+    """Before/after defensive verification record for Patch Validation Engine."""
+
+    finding_id: str
+    before_status: PatchStatus
+    after_status: PatchStatus
+    verified: bool
+    evidence_before: str
+    evidence_after: str
+    regression_check_passed: bool
+    side_effects_note: str
+    residual_risk: str
+    validated_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
 
 
 class AgentTask(BaseModel):
@@ -161,6 +325,7 @@ class ReflectionRecord(BaseModel):
     lesson_learned: str
     proposed_improvement: str | None = None
     proposed_test_case: str | None = None
+    resolution_status: str = "OPEN"
     created_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
 
 
@@ -222,3 +387,8 @@ class BenchmarkMetrics(BaseModel):
     estimated_cost_usd: float
     guardrail_blocks_verified: int
     guardrail_false_allows: int
+    threat_scenarios_generated: int = 0
+    risk_correlations_found: int = 0
+    patch_validations_verified: int = 0
+    deferred_active_actions: int = 0
+    repeat_error_rate: float = 0.0

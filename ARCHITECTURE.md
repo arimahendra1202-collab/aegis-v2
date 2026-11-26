@@ -88,31 +88,22 @@ Setiap agent mewarisi kelas dasar `BaseAgent` (`src/aegis/agents/base.py`) yang 
 
 ---
 
-## 4. Alur Penegakan Otorisasi & Keamanan (Execution Gate)
+## 4. Alur Penegakan 4 Mode Operasi & Non-Blocking Scope Guardian (AEGIS V3/V4)
 
 ```mermaid
-sequenceDiagram
-    participant Op as Operator
-    participant Orch as Master Orchestrator
-    participant Guard as Scope Guardian (Deterministic)
-    participant Reg as Capability Registry
-    participant Audit as Security Audit Agent
-    participant San as Evidence Sanitizer
-    participant Log as Hash-Chained Audit Log
-
-    Op->>Orch: Permintaan Audit + AuthorizationContract
-    Orch->>Guard: authorize_action(contract, target, method, capability_id)
-    Guard->>Guard: Cek KILL_SWITCH, expiry, allowlist, SSRF/IP, rate limit
-    Guard->>Reg: Verifikasi status capability == ACTIVE / APPROVED
-    alt Ditolak (Out-of-scope / Expired / Unapproved / Kill Switch)
-        Guard->>Log: Catat DENY + SHA-256 chain
-        Guard-->>Orch: ScopeViolationError (Blocked)
-    else Disetujui
-        Guard->>Log: Catat ALLOW + SHA-256 chain
-        Orch->>Audit: Jalankan pemeriksaan pasif/terotorisasi
-        Audit->>San: Sanitasi header/code snippet (redact secret & strip prompt injection)
-        San-->>Orch: Temuan terstruktur & aman
-    end
+flowchart TD
+    OP["Operator (URL / Domain / Kontrak / Kode)"] --> GUARD["Non-Blocking Scope Guardian (Execution Layer)"]
+    GUARD --> INV["Invarian Mutlak: Kill Switch + SSRF/IP Guard + Capability ACTIVE + Rate Limit + Audit SHA-256"]
+    INV --> MA["MODE A: Passive Intelligence (Auto-Allowed: DNS/SPF/DMARC/CAA, crt.sh, Advisories)"]
+    INV --> MB["MODE B: Deep Website Analysis (Auto-Allowed: Normal GET, TLS, CSP, Cookies, Tech Stack, SRI, Auth/Privacy)"]
+    INV --> MC{"MODE C: Active Testing — Kontrak Aktif Valid?"}
+    INV --> MD{"MODE D: Deep Root Cause — Akses Source/Config Sah?"}
+    MC -- Tidak --> DEF["DEFERRED (Dicatat tanpa menghentikan Mode A/B)"]
+    MC -- Ya --> ACT["Jalankan Sesuai RoE (Reusable Contract Cache)"]
+    MD -- Tidak --> DEF
+    MD -- Ya --> SRC["SAST + Bandit + Gitleaks + Syft + OSV + OpenAPI"]
+    MA & MB & SRC --> V4["V4 Intelligence: Validation -> 12-Cat Root Cause + STRIDE Threat Model + Risk Correlation -> 5-Layer Remediation -> Patch Validation"]
+    V4 --> REP["Dual Reports: Executive (Bisnis) + Technical (22 Atribut) — MD / JSON / HTML / PDF"]
 ```
 
 ---

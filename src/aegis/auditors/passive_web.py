@@ -8,7 +8,13 @@ import httpx
 
 from aegis.governance.sanitizer import UntrustedDataSanitizer
 from aegis.governance.scope_guardian import AuthorizationScopeGuardian
-from aegis.models import AegisFinding, AuthorizationContract, FindingStatus, Severity
+from aegis.models import (
+    AegisFinding,
+    AuthorizationContract,
+    FindingStatus,
+    OperationMode,
+    Severity,
+)
 
 CAPABILITY_ID = "cap.audit.passive_http_headers"
 
@@ -22,12 +28,20 @@ class PassiveWebAuditor:
         self.timeout = timeout
         self.sanitizer = UntrustedDataSanitizer()
 
-    def audit_url(self, target_url: str, contract: AuthorizationContract) -> dict[str, object]:
+    def audit_url(
+        self,
+        target_url: str,
+        contract: AuthorizationContract | None = None,
+        *,
+        sandbox_localhost_only: bool = False,
+    ) -> dict[str, object]:
         decision = self.guardian.authorize(
             contract=contract,
             target=target_url,
             method="passive_http",
             capability_id=CAPABILITY_ID,
+            mode=OperationMode.MODE_B_DEEP_WEBSITE,
+            sandbox_localhost_only=sandbox_localhost_only,
         )
         with httpx.Client(timeout=self.timeout, follow_redirects=False) as client:
             resp = client.get(

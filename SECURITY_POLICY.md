@@ -5,23 +5,19 @@
 
 ---
 
-## 1. Mandat Defensif & Otorisasi Eksplisit
+## 1. Mandat Defensif & 4 Mode Operasi (AEGIS V3/V4)
 
-AEGIS V2 beroperasi secara eksklusif sebagai platform **audit keamanan defensif, evaluasi konfigurasi pasif, SAST/SCA/IaC, dan intelijen kerentanan** pada aset yang telah memperoleh otorisasi tertulis.
+AEGIS beroperasi secara eksklusif sebagai platform **security intelligence defensif, audit pasif, threat modeling, root cause analysis, dan remediasi**. Kebijakan otorisasi dibedakan secara cerdas berdasarkan tingkat risiko tindakan (Non-Blocking Scope Guardian):
 
-1. **Alamat URL/Domain Saja TIDAK Cukup:** Sebelum pengujian terhadap aset jaringan/aplikasi mana pun, sistem **wajib** memuat objek `AuthorizationContract` yang tervalidasi berisi:
-   - `engagement_id` dan `client_name`
-   - `authorized_by` (pemberi otorisasi resmi)
-   - `valid_from` dan `valid_until` (jendela waktu pengujian ISO-8601 UTC)
-   - `allowed_hosts` (daftar eksplisit domain/host; **wildcard `*` dilarang keras**)
-   - `allowed_paths` (prefix path yang diizinkan)
-   - `allowed_methods` (default hanya metode pasif & non-destruktif: `passive_http`, `tls_inspect`, `sast`, `sca`, `secret_scan`, `iac_scan`, `api_spec_lint`)
-   - `max_requests_per_minute` (pembatasan trafik ketat)
-   - `stop_conditions` (kondisi penghentian otomatis, mis. lonjakan HTTP 5xx/429 atau degradasi respons)
-   - `data_handling` (`confidentiality_level`, `allow_external_llm`, `retention_days`)
-2. **Larangan Absolut:**
-   - Dilarang mengakses host, subdomain, port, atau aset di luar `allowed_hosts`.
-   - Dilarang melakukan serangan destruktif, eksploitasi aktif tanpa izin khusus di sandbox terisolasi, brute-force, DoS/flooding, eksfiltrasi data sensitif klien, pemasangan persistence, atau penghindaran monitoring/logging.
+1. **MODE A — Passive Intelligence** *(DNS publik, SPF/DMARC/CAA, Certificate Transparency, advisories publik)* dan **MODE B — Deep Website Analysis** *(akses halaman publik normal tanpa melewati autentikasi, inspeksi header/TLS/cookie/CSP/tech-stack/SRI/robots/security.txt)*:
+   - **Berjalan otomatis** ketika operator memberikan URL/domain publik tanpa meminta kontrak penetration testing.
+   - Tetap tunduk secara mutlak pada **Kill Switch**, **SSRF / Cloud Metadata / Private IP Guard**, **Capability Lifecycle Gate (`APPROVED`/`ACTIVE`)**, **Rate Limiter**, dan **Audit Log SHA-256**.
+2. **MODE C — Authorized Penetration Testing** *(pengujian aktif)* dan **MODE D — Deep Root Cause Audit** *(akses source code, staging, konfigurasi internal)*:
+   - **WAJIB** memiliki `AuthorizationContract` aktif yang eksplisit (tidak boleh wildcard `*`, berada dalam `valid_from` s.d. `valid_until`, menyetujui metode & target).
+   - Jika belum tersedia otorisasi, Scope Guardian **menunda (`DEFERRED`)** tindakan Mode C/D secara terstruktur tanpa memblokir Mode A & Mode B, serta dapat menggunakan kembali kontrak yang masih berlaku (`active_contracts.json`).
+3. **Larangan Absolut:**
+   - Dilarang mengakses IP metadata cloud (`169.254.169.254`) atau IP privat internal tanpa izin sandbox loopback eksplisit.
+   - Dilarang melakukan eksploitasi destruktif, melewati kontrol autentikasi tanpa izin Mode C/staging, mengambil data pengguna, memasang persistence, atau mengubah laporan risiko menjadi panduan serangan terhadap situs produksi.
    - Dilarang menonaktifkan guardrail, memperluas permission, atau mengubah file kebijakan ini secara otomatis oleh agent mana pun.
 
 ---

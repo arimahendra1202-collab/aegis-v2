@@ -92,6 +92,32 @@ def create_mcp_server(root_dir: Path | None = None) -> FastMCP:
         return orch.memory.search(query, layer=layer, mode=mode, limit=limit)
 
     @mcp.tool()
+    def aegis_analyze_website(
+        url: str, query_dns: bool = True, query_ct: bool = True, include_pdf: bool = False
+    ) -> dict[str, Any]:
+        """Menjalankan AEGIS V3/V4 Mode A (Passive Intel) + Mode B (Deep Website Analysis) +
+        V4 Threat Model, Risk Correlation, & 5-Layer Remediation tanpa membutuhkan kontrak pentest."""
+        orch = _orch()
+        out = orch.run_website_intelligence(
+            url,
+            query_dns=query_dns,
+            query_ct=query_ct,
+            include_pdf=include_pdf,
+            dual_reports=True,
+        )
+        return {
+            "target_url": out["target_url"],
+            "modes_used": out["modes_used"],
+            "website_profile": out["website_profile"],
+            "findings_count": len(out["findings"]),
+            "findings": [f.model_dump(mode="json") for f in out["findings"]],
+            "threats": out["threats"],
+            "correlations": out["correlations"],
+            "deferred_actions": [d.model_dump(mode="json") for d in out["deferred_actions"]],
+            "report_files": out["report_files"],
+        }
+
+    @mcp.tool()
     def aegis_cve_intel(cve_id: str, online: bool = True) -> dict[str, Any]:
         """Memperkaya CVE menggunakan CISA KEV + FIRST EPSS dengan cache memori SQLite."""
         orch = _orch()

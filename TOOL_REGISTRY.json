@@ -126,6 +126,36 @@
       "status": "ACTIVE"
     },
     {
+      "tool_id": "tool.intel.dnspython",
+      "name": "dnspython",
+      "kind": "python_dns_toolkit",
+      "version": "2.9.2",
+      "license": "ISC",
+      "installed_locally": true,
+      "source_url": "https://github.com/rthalley/dnspython",
+      "status": "ACTIVE"
+    },
+    {
+      "tool_id": "tool.web.beautifulsoup4",
+      "name": "BeautifulSoup4",
+      "kind": "python_html_parser",
+      "version": "4.15.0",
+      "license": "MIT",
+      "installed_locally": true,
+      "source_url": "https://www.crummy.com/software/BeautifulSoup/",
+      "status": "ACTIVE"
+    },
+    {
+      "tool_id": "tool.threat.pytm",
+      "name": "OWASP pytm",
+      "kind": "python_threat_modeling_dsl",
+      "version": "1.4.1",
+      "license": "MIT",
+      "installed_locally": false,
+      "source_url": "https://github.com/OWASP/pytm",
+      "status": "VERIFIED"
+    },
+    {
       "tool_id": "tool.agent.pydantic_ai",
       "name": "PydanticAI",
       "kind": "python_agent_sdk",

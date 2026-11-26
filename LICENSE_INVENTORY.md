@@ -15,6 +15,9 @@
 | `jinja2` | `3.1.6` | `BSD-3-Clause` | Permissive | **APPROVED** (Core) |
 | `typer` / `rich` | `0.29.2` / `15.0.0` | `MIT` | Permissive | **APPROVED** (Core) |
 | `pytest` / `ruff` | `9.2.0` / `0.17.6` | `MIT` | Permissive | **APPROVED** (Dev) |
+| `dnspython` / `beautifulsoup4` | `2.9.2` / `4.15.0` | `ISC` / `MIT` | Permissive | **APPROVED** (Core V3/V4 Mode A & B) |
+| `python-Wappalyzer` / `webtech` | `0.3.1` / `1.3.4` | `GPL-3.0` | Strong Copyleft (Stale) | **REJECTED** — Diganti parser transparan berbasis `beautifulsoup4` (MIT). |
+| `pytm` (OWASP) | `1.4.1` | `MIT` | Permissive | **VERIFIED (Optional Companion)** — Core menggunakan Threat Modeling STRIDE berbasis bukti langsung agar tidak butuh Graphviz di Windows. |
 | `pydantic-ai` | `2.75.0` | `MIT` | Permissive | **APPROVED** (Phase 5) |
 | `langgraph` (core) | `1.2.24` | `MIT` | Permissive | **APPROVED (Core only)** — Hindari *LangGraph Server* komersial. |
 | `fastmcp` / `mcp` | `4.2.6` / `2.3.0` | `Apache-2.0` / `MIT` | Permissive | **APPROVED** (Phase 5) |

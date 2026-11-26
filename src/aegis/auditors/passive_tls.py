@@ -7,7 +7,13 @@ import ssl
 from datetime import UTC, datetime
 
 from aegis.governance.scope_guardian import AuthorizationScopeGuardian
-from aegis.models import AegisFinding, AuthorizationContract, FindingStatus, Severity
+from aegis.models import (
+    AegisFinding,
+    AuthorizationContract,
+    FindingStatus,
+    OperationMode,
+    Severity,
+)
 
 CAPABILITY_ID = "cap.audit.passive_tls_inspect"
 
@@ -20,7 +26,12 @@ class PassiveTlsInspector:
         self.timeout = timeout
 
     def inspect_host(
-        self, host: str, port: int, contract: AuthorizationContract
+        self,
+        host: str,
+        port: int,
+        contract: AuthorizationContract | None = None,
+        *,
+        sandbox_localhost_only: bool = False,
     ) -> dict[str, object]:
         target = f"https://{host}:{port}"
         decision = self.guardian.authorize(
@@ -28,6 +39,8 @@ class PassiveTlsInspector:
             target=target,
             method="tls_inspect",
             capability_id=CAPABILITY_ID,
+            mode=OperationMode.MODE_B_DEEP_WEBSITE,
+            sandbox_localhost_only=sandbox_localhost_only,
         )
         ctx = ssl.create_default_context()
         findings: list[AegisFinding] = []

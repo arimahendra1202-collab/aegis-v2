@@ -4,8 +4,8 @@ build-backend = "hatchling.build"
 
 [project]
 name = "aegis-v2"
-version = "0.3.0"
-description = "AEGIS V2 — Autonomous Self-Improving Multi-Agent Defensive Security Intelligence System"
+version = "0.4.0"
+description = "AEGIS V4 — Autonomous Self-Improving Multi-Agent Security Intelligence, Threat Modeling & Remediation Platform"
 readme = "README.md"
 requires-python = ">=3.11,<3.14"
 license = { text = "MIT" }
@@ -19,6 +19,7 @@ dependencies = [
     "bandit>=1.9",
     "pip-audit>=2.10",
     "sqlite-vec>=0.1.6",
+    "beautifulsoup4>=4.13",
 ]
 
 [dependency-groups]

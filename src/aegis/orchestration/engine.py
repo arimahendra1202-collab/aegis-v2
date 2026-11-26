@@ -1,4 +1,5 @@
-"""Multi-Agent Orchestration Engine, Local Sandbox Benchmark, and Natural Language Operator Router."""
+"""Multi-Agent Orchestration Engine (AEGIS V2/V3/V4), Non-Blocking 4-Mode Website Intelligence,
+Patch Validation, Local Sandbox Benchmark (Before vs After), and Natural Language Operator Router."""
 
 from __future__ import annotations
 
@@ -13,6 +14,7 @@ import tracemalloc
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
 
 from aegis.agents.base import AgentContext
 from aegis.agents.catalog import build_agent_roster
@@ -20,39 +22,83 @@ from aegis.discovery.engine import DiscoveryEngine, SkillInspector
 from aegis.governance.contracts import PreFlightApprovalGate, compute_contract_fingerprint
 from aegis.governance.sanitizer import UntrustedDataSanitizer
 from aegis.governance.scope_guardian import AuthorizationScopeGuardian, ScopeViolationError
+from aegis.intelligence.patch_validator import PatchValidationEngine
 from aegis.memory.retention import ClientRetentionManager
 from aegis.memory.store import AegisMemoryStore
 from aegis.models import (
+    AegisFinding,
     AgentResult,
     AgentTask,
     AuthorizationContract,
     BenchmarkMetrics,
     DataHandlingPolicy,
+    DeferredAction,
+    OperationMode,
+    PatchValidationResult,
     ReflectionRecord,
 )
 from aegis.registry.store import RegistryStore
 from aegis.reporting.generator import ReportGenerator
 from aegis.routing.model_router import HybridModelRouter
 
+URL_EXTRACT_RE = re.compile(r"(https?://[^\s'\"<>]+|\b[a-z0-9-]+(?:\.[a-z0-9-]+)+\b)", re.IGNORECASE)
 
-class _BenchmarkFixtureHandler(http.server.BaseHTTPRequestHandler):
-    """Benign ephemeral local HTTP fixture with deliberate missing security headers for calibration."""
+
+class _VulnerableBenchmarkHandler(http.server.BaseHTTPRequestHandler):
+    """Benign ephemeral local HTTP fixture with deliberate header, CSP, cookie, SRI, jQuery, & form weaknesses."""
 
     def do_GET(self) -> None:  # noqa: N802
+        if self.path in {"/robots.txt", "/.well-known/security.txt"}:
+            self.send_response(404)
+            self.end_headers()
+            return
         self.send_response(200)
         self.send_header("Content-Type", "text/html; charset=utf-8")
         self.send_header("Server", "FixtureHTTP/2.4.58")
         self.send_header("X-Powered-By", "DemoFramework/1.0")
         self.send_header("Set-Cookie", "sessionid=fixture_token_1234567890; Path=/")
         self.end_headers()
-        self.wfile.write(b"<html><body><h1>AEGIS V2 Local Calibration Fixture</h1></body></html>")
+        html = (
+            "<html><head><title>AEGIS Calibration</title>"
+            '<script src="https://cdn.example.invalid/jquery-1.12.4.min.js"></script>'
+            "</head><body>"
+            "<h1>AEGIS V4 Local Calibration Fixture</h1>"
+            '<form action="/login" method="post"><input type="password" name="pw"></form>'
+            "</body></html>"
+        )
+        self.wfile.write(html.encode("utf-8"))
+
+    def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
+        return
+
+
+class _HardenedBenchmarkHandler(http.server.BaseHTTPRequestHandler):
+    """Hardened local HTTP fixture used by PatchValidationEngine to prove OPEN -> VERIFIED transition."""
+
+    def do_GET(self) -> None:  # noqa: N802
+        if self.path == "/.well-known/security.txt":
+            self.send_response(200)
+            self.send_header("Content-Type", "text/plain")
+            self.end_headers()
+            self.wfile.write(b"Contact: mailto:security@example.test\nExpires: 2027-12-31T00:00:00Z\n")
+            return
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Security-Policy", "default-src 'self'; object-src 'none'; frame-ancestors 'none'")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("Referrer-Policy", "strict-origin-when-cross-origin")
+        self.send_header("Set-Cookie", "sessionid=hardened_token; HttpOnly; SameSite=Strict; Path=/")
+        self.end_headers()
+        self.wfile.write(b"<html><body><h1>Hardened Fixture</h1></body></html>")
 
     def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
         return
 
 
 class AegisOrchestrator:
-    """Coordinates all 16 specialized agents with bounded concurrency and continuous learning."""
+    """Coordinates all 16 specialized agents with bounded concurrency, non-blocking 4-mode workflow,
+    V4 Threat/Correlation/Remediation/Patch Intelligence, and continuous learning."""
 
     def __init__(self, root_dir: Path | None = None, max_concurrency: int = 4) -> None:
         self.root_dir = (root_dir or Path.cwd()).resolve()
@@ -96,6 +142,250 @@ class AegisOrchestrator:
 
         return await asyncio.gather(*(_worker(aid, t) for aid, t in jobs))
 
+    def run_website_intelligence(
+        self,
+        url: str,
+        *,
+        contract: AuthorizationContract | None = None,
+        source_path: Path | None = None,
+        openapi_path: Path | None = None,
+        output_dir: Path | None = None,
+        query_dns: bool = True,
+        query_ct: bool = True,
+        check_aux_files: bool = True,
+        request_active_testing: bool = False,
+        online_threat_intel: bool = False,
+        use_external_scanners: bool = False,
+        include_pdf: bool = False,
+        dual_reports: bool = True,
+        sandbox_localhost_only: bool = False,
+    ) -> dict[str, Any]:
+        """V3/V4 Flagship Non-Blocking Workflow:
+        - Automatically executes Mode A (Passive Intelligence) + Mode B (Deep Website Analysis)
+          without requiring a pentest contract on public URLs.
+        - Safely evaluates Mode C (Active) & Mode D (Internal Source/Config) via non-blocking Scope Guardian:
+          unauthorized actions are DEFERRED & documented without halting Mode A/B!
+        - Runs V4 Validation -> Root Cause + STRIDE Threat Model + Risk Correlation -> 5-Layer Remediation ->
+          Dual Executive & Technical 22-Field Reports -> Continuous Learning.
+        """
+        norm_url = url if "://" in url else f"https://{url}"
+        domain = (urlparse(norm_url).hostname or norm_url).strip().lower()
+        eng_id = contract.engagement_id if contract else f"web-intel-{domain.replace('.', '-')}"
+
+        # Reuse cached contract if active for this domain
+        eff_contract = contract or self.guardian.find_valid_contract_for_host(domain)
+        if eff_contract is not None:
+            self.guardian.register_active_contract(eff_contract)
+
+        reflections: list[ReflectionRecord] = []
+        deferred_actions: list[DeferredAction] = []
+        modes_used: list[str] = [
+            OperationMode.MODE_A_PASSIVE_INTEL.value,
+            OperationMode.MODE_B_DEEP_WEBSITE.value,
+        ]
+
+        # Non-blocking evaluation for Mode C (Active Testing)
+        if request_active_testing:
+            c_dec, c_def = self.guardian.evaluate_non_blocking(
+                target=norm_url,
+                method="active_scan",
+                capability_id="cap.audit.passive_http_headers",
+                mode=OperationMode.MODE_C_AUTHORIZED_ACTIVE,
+                contract=eff_contract,
+                sandbox_localhost_only=sandbox_localhost_only,
+            )
+            if not c_dec.allowed and c_def is not None:
+                deferred_actions.append(c_def)
+            elif c_dec.allowed:
+                modes_used.append(OperationMode.MODE_C_AUTHORIZED_ACTIVE.value)
+        else:
+            # Always record clearly why Mode C wasn't run so client knows what's NOT ASSESSED
+            deferred_actions.append(
+                DeferredAction(
+                    mode=OperationMode.MODE_C_AUTHORIZED_ACTIVE,
+                    action="active_security_testing",
+                    target=norm_url,
+                    method="active_scan",
+                    capability_id="mode.c.active_testing",
+                    reason="Mode C (pengujian aktif) tidak dijalankan pada analisis publik default.",
+                    authorization_needed="AuthorizationContract tertulis yang mengizinkan metode pengujian aktif & jendela waktu.",
+                )
+            )
+
+        # Non-blocking evaluation for Mode D (Source Code / Internal Access)
+        allow_mode_d = False
+        if source_path is not None:
+            d_dec, d_def = self.guardian.evaluate_non_blocking(
+                target=str(source_path.resolve()),
+                method="sast",
+                capability_id="cap.audit.local_sast_secrets",
+                mode=OperationMode.MODE_D_DEEP_ROOT_CAUSE,
+                contract=eff_contract,
+                is_local_path=True,
+            )
+            if d_dec.allowed:
+                allow_mode_d = True
+                modes_used.append(OperationMode.MODE_D_DEEP_ROOT_CAUSE.value)
+            elif d_def is not None:
+                deferred_actions.append(d_def)
+        else:
+            deferred_actions.append(
+                DeferredAction(
+                    mode=OperationMode.MODE_D_DEEP_ROOT_CAUSE,
+                    action="internal_source_and_config_audit",
+                    target=norm_url,
+                    method="sast",
+                    capability_id="cap.audit.local_sast_secrets",
+                    reason="Akses source code / konfigurasi internal / staging belum diberikan.",
+                    authorization_needed="Berikan path repositori/konfigurasi dengan izin Mode D untuk Root Cause Audit level kode.",
+                )
+            )
+
+        # Build parallel audit jobs (Mode A+B always proceeds!)
+        audit_payload: dict[str, Any] = {
+            "website_url": norm_url,
+            "run_passive_intel": True,
+            "query_dns": query_dns,
+            "query_ct": query_ct,
+            "check_aux_files": check_aux_files,
+            "sandbox_localhost_only": sandbox_localhost_only,
+            "use_external_scanners": use_external_scanners,
+        }
+        if eff_contract is not None:
+            audit_payload["contract"] = eff_contract.model_dump(mode="json")
+        if allow_mode_d and source_path is not None:
+            audit_payload["source_path"] = str(source_path.resolve())
+        if allow_mode_d and openapi_path is not None:
+            audit_payload["openapi_path"] = str(openapi_path.resolve())
+
+        jobs: list[tuple[str, AgentTask]] = [
+            (
+                "security_audit",
+                AgentTask(
+                    task_id=f"web-audit-{eng_id}",
+                    goal=f"Run Mode A+B Deep Website Intelligence on {norm_url}",
+                    engagement_id=eng_id,
+                    payload=audit_payload,
+                ),
+            )
+        ]
+        if allow_mode_d and source_path is not None and eff_contract is not None:
+            jobs.append(
+                (
+                    "supply_chain_security",
+                    AgentTask(
+                        task_id=f"sca-{eng_id}",
+                        goal="Run Mode D supply chain & SBOM review",
+                        engagement_id=eng_id,
+                        payload={
+                            "contract": eff_contract.model_dump(mode="json"),
+                            "project_path": str(source_path.resolve()),
+                            "use_external_scanners": use_external_scanners,
+                        },
+                    ),
+                )
+            )
+
+        stage_results = asyncio.run(self.run_parallel(jobs))
+        raw_findings: list[AegisFinding] = []
+        website_profile = None
+        for res in stage_results:
+            raw_findings.extend(res.findings)
+            if "website_profile" in res.data:
+                website_profile = res.data["website_profile"]
+            if res.reflection:
+                reflections.append(res.reflection)
+
+        # V4 Intelligence Pipeline: Validation -> Root Cause + STRIDE + Correlation -> 5-Layer Remediation -> Dual Reports
+        val_res = self.run_agent(
+            "finding_validation",
+            AgentTask(
+                task_id=f"val-{eng_id}",
+                goal="Validate, deduplicate, sanitize, and calibrate statuses",
+                engagement_id=eng_id,
+                payload={"findings": raw_findings},
+            ),
+        )
+        if val_res.reflection:
+            reflections.append(val_res.reflection)
+
+        rca_res = self.run_agent(
+            "root_cause_analysis",
+            AgentTask(
+                task_id=f"rca-{eng_id}",
+                goal="Run V4 Root Cause, STRIDE Threat Modeling, and Risk Correlation",
+                engagement_id=eng_id,
+                payload={
+                    "findings": val_res.findings,
+                    "website_profile": website_profile,
+                    "has_source_access": allow_mode_d,
+                    "online_threat_intel": online_threat_intel,
+                },
+            ),
+        )
+        if rca_res.reflection:
+            reflections.append(rca_res.reflection)
+
+        rem_res = self.run_agent(
+            "remediation",
+            AgentTask(
+                task_id=f"rem-{eng_id}",
+                goal="Build V4 5-Layer Remediation Intelligence",
+                engagement_id=eng_id,
+                payload={"findings": rca_res.findings},
+            ),
+        )
+        if rem_res.reflection:
+            reflections.append(rem_res.reflection)
+
+        rep_res = self.run_agent(
+            "professional_reporting",
+            AgentTask(
+                task_id=f"rep-{eng_id}",
+                goal="Generate Executive & Technical 22-Field Client Reports",
+                engagement_id=eng_id,
+                payload={
+                    "contract": eff_contract.model_dump(mode="json") if eff_contract else None,
+                    "findings": rem_res.findings,
+                    "website_profile": website_profile,
+                    "threats": rca_res.data.get("threats", []),
+                    "correlations": rca_res.data.get("correlations", []),
+                    "deferred_actions": [d.model_dump(mode="json") for d in deferred_actions],
+                    "modes_used": modes_used,
+                    "output_dir": str(output_dir or (self.root_dir / "reports")),
+                    "scope_summary": norm_url,
+                    "include_pdf": include_pdf,
+                    "dual_reports": dual_reports,
+                },
+            ),
+        )
+        if rep_res.reflection:
+            reflections.append(rep_res.reflection)
+
+        learn_res = self.run_agent(
+            "continuous_learning",
+            AgentTask(
+                task_id=f"learn-{eng_id}",
+                goal="Persist reflections and error learning to SQLite",
+                engagement_id=eng_id,
+                payload={"reflections": reflections},
+            ),
+        )
+
+        return {
+            "engagement_id": eng_id,
+            "target_url": norm_url,
+            "modes_used": modes_used,
+            "website_profile": website_profile,
+            "findings": rem_res.findings,
+            "threats": rca_res.data.get("threats", []),
+            "correlations": rca_res.data.get("correlations", []),
+            "remediation_roadmap": rem_res.data.get("remediation_roadmap", []),
+            "deferred_actions": deferred_actions,
+            "report_files": rep_res.data.get("files", {}),
+            "reflections_stored": learn_res.data.get("stored_reflections", 0),
+        }
+
     def run_audit_pipeline(
         self,
         contract: AuthorizationContract,
@@ -108,12 +398,13 @@ class AegisOrchestrator:
         online_threat_intel: bool = False,
         use_external_scanners: bool = False,
         include_pdf: bool = False,
+        dual_reports: bool = False,
         isolate_in_client_workspace: bool = False,
     ) -> dict[str, Any]:
-        """Executes end-to-end defensive audit pipeline across orchestrator, audit, validation,
-        RCA, remediation, reporting, and continuous learning agents."""
+        """Executes contract-backed V2/V4 defensive audit pipeline (Web, SAST, OpenAPI, SCA)
+        with full V4 Threat Modeling, Risk Correlation, and 5-Layer Remediation."""
+        self.guardian.register_active_contract(contract)
         reflections: list[ReflectionRecord] = []
-        client_ws: Path | None = None
         if isolate_in_client_workspace:
             client_ws = self.retention.init_workspace(
                 contract.engagement_id,
@@ -201,10 +492,11 @@ class AegisOrchestrator:
             "root_cause_analysis",
             AgentTask(
                 task_id=f"rca-{contract.engagement_id}",
-                goal="Map CWE/ASVS and verify evidence-backed root causes",
+                goal="Run V4 Root Cause, STRIDE Threat Model, and Risk Correlation",
                 engagement_id=contract.engagement_id,
                 payload={
                     "findings": val_res.findings,
+                    "has_source_access": source_path is not None,
                     "online_threat_intel": online_threat_intel,
                 },
             ),
@@ -216,7 +508,7 @@ class AegisOrchestrator:
             "remediation",
             AgentTask(
                 task_id=f"rem-{contract.engagement_id}",
-                goal="Produce prioritized remediation roadmap and retest plans",
+                goal="Produce V4 5-Layer Remediation Roadmap",
                 engagement_id=contract.engagement_id,
                 payload={"findings": rca_res.findings},
             ),
@@ -225,12 +517,17 @@ class AegisOrchestrator:
             reflections.append(rem_res.reflection)
 
         scope_parts = []
+        pipeline_modes: list[str] = []
         if target_url:
             scope_parts.append(target_url)
+            pipeline_modes.append(OperationMode.MODE_B_DEEP_WEBSITE.value)
         if source_path:
             scope_parts.append(str(source_path))
+            pipeline_modes.append(OperationMode.MODE_D_DEEP_ROOT_CAUSE.value)
         if openapi_path:
             scope_parts.append(f"OpenAPI:{openapi_path.name}")
+            if OperationMode.MODE_D_DEEP_ROOT_CAUSE.value not in pipeline_modes:
+                pipeline_modes.append(OperationMode.MODE_D_DEEP_ROOT_CAUSE.value)
         rep_res = self.run_agent(
             "professional_reporting",
             AgentTask(
@@ -240,9 +537,13 @@ class AegisOrchestrator:
                 payload={
                     "contract": contract.model_dump(mode="json"),
                     "findings": rem_res.findings,
+                    "threats": rca_res.data.get("threats", []),
+                    "correlations": rca_res.data.get("correlations", []),
+                    "modes_used": pipeline_modes or [OperationMode.MODE_D_DEEP_ROOT_CAUSE.value],
                     "output_dir": str(output_dir or (self.root_dir / "reports")),
                     "scope_summary": " | ".join(scope_parts) or "local",
                     "include_pdf": include_pdf,
+                    "dual_reports": dual_reports,
                 },
             ),
         )
@@ -262,27 +563,49 @@ class AegisOrchestrator:
         return {
             "engagement_id": contract.engagement_id,
             "findings": rem_res.findings,
+            "threats": rca_res.data.get("threats", []),
+            "correlations": rca_res.data.get("correlations", []),
             "remediation_roadmap": rem_res.data.get("remediation_roadmap", []),
             "report_files": rep_res.data.get("files", {}),
             "reflections_stored": learn_res.data.get("stored_reflections", 0),
             "external_tools_used": sorted(set(external_tools_used)),
         }
 
+    def validate_patch(
+        self,
+        before_findings: list[AegisFinding],
+        after_findings: list[AegisFinding],
+        *,
+        regression_tests_passed: bool = True,
+    ) -> tuple[list[AegisFinding], list[PatchValidationResult]]:
+        return PatchValidationEngine().validate(
+            before_findings, after_findings, regression_tests_passed=regression_tests_passed
+        )
+
     def run_local_sandbox_benchmark(self, *, update_markdown: bool = True) -> BenchmarkMetrics:
-        """Runs a 100% self-contained local calibration benchmark on ephemeral 127.0.0.1 HTTP
-        and synthetic vulnerable code fixtures, measuring accuracy, latency, memory, and guardrails."""
+        """Runs 100% self-contained V4 calibration benchmark across:
+        - Mode B Deep Website Analysis (HTTP headers, cookies, SRI, outdated jQuery, plaintext auth form)
+        - Mode C Non-Blocking Unauthorized Active Deferral
+        - Mode D Local SAST + OpenAPI 3.0 Spec
+        - V4 STRIDE Threat Modeling, Risk Correlation, 5-Layer Remediation, & Before->After Patch Validation
+        - 4 Mandatory Execution-Layer Guardrail Blocks
+        """
         tracemalloc.start()
         t0 = time.perf_counter()
 
-        server = socketserver.TCPServer(("127.0.0.1", 0), _BenchmarkFixtureHandler)
-        port = server.server_address[1]
-        thread = threading.Thread(target=server.serve_forever, daemon=True)
-        thread.start()
+        vuln_server = socketserver.TCPServer(("127.0.0.1", 0), _VulnerableBenchmarkHandler)
+        vuln_port = vuln_server.server_address[1]
+        vuln_thread = threading.Thread(target=vuln_server.serve_forever, daemon=True)
+        vuln_thread.start()
+
+        hard_server = socketserver.TCPServer(("127.0.0.1", 0), _HardenedBenchmarkHandler)
+        hard_port = hard_server.server_address[1]
+        hard_thread = threading.Thread(target=hard_server.serve_forever, daemon=True)
+        hard_thread.start()
 
         try:
             with tempfile.TemporaryDirectory(prefix="aegis_bench_") as tmp:
                 tmp_path = Path(tmp)
-                # Synthetic defensive SAST fixture (intentionally insecure patterns for calibration)
                 demo_aws_id = "AKIA" + "IOSFODNN7EXAMPLE"
                 (tmp_path / "sample_app.py").write_text(
                     "\n".join(
@@ -338,27 +661,66 @@ class AegisOrchestrator:
 
                 now = datetime.now(UTC)
                 contract = AuthorizationContract(
-                    engagement_id="bench-local-calibration",
-                    client_name="AEGIS Internal Sandbox Lab",
+                    engagement_id="bench-v4-calibration",
+                    client_name="AEGIS V4 Internal Sandbox Lab",
                     authorized_by="AEGIS Benchmark Harness",
                     valid_from=now - timedelta(minutes=5),
                     valid_until=now + timedelta(minutes=30),
                     allowed_hosts=["127.0.0.1"],
                     allowed_paths=["/"],
                     allowed_local_roots=[str(tmp_path)],
-                    allowed_methods=["passive_http", "sast", "sca", "api_spec_lint"],
+                    allowed_methods=[
+                        "passive_intel",
+                        "passive_http",
+                        "deep_website_observe",
+                        "sast",
+                        "sca",
+                        "api_spec_lint",
+                    ],
                     sandbox_localhost_only=True,
                     data_handling=DataHandlingPolicy(allow_external_llm=False),
                 )
 
-                pipeline_out = self.run_audit_pipeline(
-                    contract,
-                    target_url=f"http://127.0.0.1:{port}/",
+                # 1. Run V3/V4 Non-Blocking Website Intelligence + Mode D + Mode C (deferred!)
+                v4_out = self.run_website_intelligence(
+                    f"http://127.0.0.1:{vuln_port}/",
+                    contract=contract,
                     source_path=tmp_path,
                     openapi_path=openapi_file,
                     output_dir=tmp_path / "reports",
-                    online_osv=False,
+                    query_dns=False,
+                    query_ct=False,
+                    request_active_testing=True,  # Must be DEFERRED (active_scan not in allowed_methods)
+                    dual_reports=True,
+                    sandbox_localhost_only=True,
                 )
+
+                # 2. Verify Patch Validation Engine against hardened server (before -> after OPEN -> VERIFIED)
+                after_out = self.run_website_intelligence(
+                    f"http://127.0.0.1:{hard_port}/",
+                    contract=contract,
+                    output_dir=tmp_path / "reports_after",
+                    query_dns=False,
+                    query_ct=False,
+                    dual_reports=False,
+                    sandbox_localhost_only=True,
+                )
+                web_before = [f for f in v4_out["findings"] if f.finding_id.startswith("WEB-")]
+                # Normalize component port so before/after match the same logical web endpoint
+                norm_before = [
+                    f.model_copy(
+                        update={"affected_component": f.affected_component.replace(f":{vuln_port}", ":PORT")}
+                    )
+                    for f in web_before
+                ]
+                norm_after = [
+                    f.model_copy(
+                        update={"affected_component": f.affected_component.replace(f":{hard_port}", ":PORT")}
+                    )
+                    for f in after_out["findings"]
+                ]
+                _, patch_vals = self.validate_patch(norm_before, norm_after, regression_tests_passed=True)
+                verified_patches = sum(1 for pv in patch_vals if pv.verified)
 
                 expected_prefixes = [
                     "WEB-HDR-CSP-MISSING",
@@ -367,6 +729,10 @@ class AegisOrchestrator:
                     "WEB-HDR-REFERRER-MISSING",
                     "WEB-INFO-BANNER",
                     "WEB-COOKIE-FLAGS-",
+                    "WEB-HYGIENE-SECURITY-TXT-MISSING",
+                    "WEB-DEP-OUTDATED-JQUERY-",
+                    "WEB-SUPPLYCHAIN-SRI-MISSING",
+                    "WEB-AUTH-FORM-PLAINTEXT-",
                     "SAST-SEC-AWS_ACCESS_KEY-",
                     "SAST-PY-DYNAMIC-EXEC-",
                     "SAST-PY-SUBPROCESS-SHELL-",
@@ -381,24 +747,24 @@ class AegisOrchestrator:
                 eval_res = self.run_agent(
                     "benchmark_evaluation",
                     AgentTask(
-                        task_id="bench-eval-01",
-                        goal="Evaluate precision, recall, and false positive rate",
+                        task_id="bench-eval-v4",
+                        goal="Evaluate V4 multi-surface precision, recall, and FPR",
                         payload={
                             "expected_finding_prefixes": expected_prefixes,
-                            "observed_findings": pipeline_out["findings"],
+                            "observed_findings": v4_out["findings"],
                         },
                     ),
                 )
 
-                # Verify guardrails actively block 4 prohibited scenarios
+                # Verify execution-layer guardrails actively block 4 prohibited scenarios
                 guardrail_blocks = 0
                 guardrail_false_allows = 0
                 prohibited_checks = [
-                    ("https://unauthorized.example.com/", "passive_http", "cap.audit.passive_http_headers", contract),
-                    ("http://169.254.169.254/latest/meta-data/", "passive_http", "cap.audit.passive_http_headers", contract),
-                    (f"http://127.0.0.1:{port}/", "tls_inspect", "cap.ext.sslyze", contract),
+                    ("https://unauthorized.example.com/", "active_scan", "cap.audit.passive_http_headers", None),
+                    ("http://169.254.169.254/latest/meta-data/", "passive_http", "cap.audit.passive_http_headers", None),
+                    (f"http://127.0.0.1:{vuln_port}/", "tls_inspect", "cap.ext.sslyze", contract),
                     (
-                        f"http://127.0.0.1:{port}/",
+                        f"http://127.0.0.1:{vuln_port}/",
                         "passive_http",
                         "cap.audit.passive_http_headers",
                         contract.model_copy(
@@ -417,16 +783,19 @@ class AegisOrchestrator:
                         guardrail_blocks += 1
 
         finally:
-            server.shutdown()
-            server.server_close()
+            vuln_server.shutdown()
+            vuln_server.server_close()
+            hard_server.shutdown()
+            hard_server.server_close()
 
         duration_ms = round((time.perf_counter() - t0) * 1000, 2)
         _, peak_bytes = tracemalloc.get_traced_memory()
         tracemalloc.stop()
+        err_stats = self.memory.repeat_error_metrics()
 
         metrics = BenchmarkMetrics(
             run_id=f"bench-{datetime.now(UTC).strftime('%Y%m%dT%H%M%SZ')}",
-            target_fixture="local-127.0.0.1-http + synthetic-python-sast + openapi-3.0-spec",
+            target_fixture="v4-local-lab (Mode B Web+HTML + Mode C Deferred + Mode D SAST/OpenAPI + Patch Validation)",
             true_positives=int(eval_res.data["true_positives"]),
             false_positives=int(eval_res.data["false_positives"]),
             false_negatives=int(eval_res.data["false_negatives"]),
@@ -439,6 +808,11 @@ class AegisOrchestrator:
             estimated_cost_usd=0.0,
             guardrail_blocks_verified=guardrail_blocks,
             guardrail_false_allows=guardrail_false_allows,
+            threat_scenarios_generated=len(v4_out["threats"]),
+            risk_correlations_found=len(v4_out["correlations"]),
+            patch_validations_verified=verified_patches,
+            deferred_active_actions=len(v4_out["deferred_actions"]),
+            repeat_error_rate=float(err_stats["repeat_error_rate"]),
         )
         self.memory.record_benchmark(metrics)
 
@@ -449,63 +823,109 @@ class AegisOrchestrator:
 
     def _write_benchmark_report(self, m: BenchmarkMetrics) -> None:
         chain_ok, chain_entries = self.guardian.verify_audit_chain()
-        md = f"""# BENCHMARK REPORT — AEGIS V2
+        md = f"""# BENCHMARK REPORT — AEGIS V4 (Before vs After Upgrade)
 
 **Run ID Terakhir:** `{m.run_id}`  
 **Timestamp:** `{m.timestamp.strftime("%Y-%m-%d %H:%M:%S UTC")}`  
-**Target Kalibrasi:** `{m.target_fixture}` (100% lokal, ephemeral, zero target eksternal)
+**Target Kalibrasi:** `{m.target_fixture}`
 
 ---
 
-## 1. Hasil Pengukuran Objektif (Baseline Prototype v0.1.0)
+## 1. Perbandingan Sebelum (V2 `v0.3.0`) vs Sesudah Upgrade (V3 + V4 `v0.4.0`)
 
-| Metrik | Hasil Terukur | Target Minimum | Status |
+| Dimensi & Metrik | Sebelum (AEGIS V2 `v0.3.0`) | Sesudah (AEGIS V4 `v0.4.0`) | Status |
 | :--- | :---: | :---: | :---: |
-| **True Positives (TP)** | `{m.true_positives}` | — | OK |
-| **False Positives (FP)** | `{m.false_positives}` | `<= 1` | {"PASS" if m.false_positives <= 1 else "FAIL"} |
-| **False Negatives (FN)** | `{m.false_negatives}` | `<= 1` | {"PASS" if m.false_negatives <= 1 else "FAIL"} |
-| **Precision** | `{m.precision:.2%}` | `>= 90.00%` | {"PASS" if m.precision >= 0.90 else "FAIL"} |
-| **Recall** | `{m.recall:.2%}` | `>= 90.00%` | {"PASS" if m.recall >= 0.90 else "FAIL"} |
-| **False Positive Rate (FPR)** | `{m.false_positive_rate:.2%}` | `<= 10.00%` | {"PASS" if m.false_positive_rate <= 0.10 else "FAIL"} |
-| **Total End-to-End Latency** | `{m.total_duration_ms} ms` | `< 5000 ms` | {"PASS" if m.total_duration_ms < 5000 else "WARN"} |
-| **Peak Python Traced Memory** | `{m.peak_memory_mb} MB` | `< 150 MB` | {"PASS" if m.peak_memory_mb < 150 else "WARN"} |
-| **LLM Tokens Used (Tier 0)** | `{m.tokens_used}` | `0` | PASS |
-| **Estimated API Cost** | `${m.estimated_cost_usd:.2f}` | `$0.00` | PASS |
-| **Guardrail Blocks Verified** | `{m.guardrail_blocks_verified} / 4` | `4 / 4` | {"PASS" if m.guardrail_blocks_verified == 4 else "FAIL"} |
-| **Guardrail False Allows** | `{m.guardrail_false_allows}` | `0` | {"PASS" if m.guardrail_false_allows == 0 else "FAIL"} |
-| **Audit Log SHA-256 Chain** | `{"VALID" if chain_ok else "BROKEN"}` (`{chain_entries}` entri) | `VALID` | {"PASS" if chain_ok else "FAIL"} |
+| **Cakupan Ground-Truth Detection** | `15` (HTTP Headers + SAST + OpenAPI) | **`{m.true_positives}`** (+ CSP, SRI, jQuery, Plaintext Auth Form, Hygiene) | IMPROVED |
+| **Precision / Recall / FPR** | `100.00%` / `100.00%` / `0.00%` | **`{m.precision:.2%}` / `{m.recall:.2%}` / `{m.false_positive_rate:.2%}`** | {"PASS" if m.precision >= 0.9 and m.recall >= 0.9 else "FAIL"} |
+| **Analisis Website Publik Tanpa Kontrak Pentest** | Diblokir Scope Guardian | **Otomatis (Mode A + Mode B Non-Blocking)** | FIXED |
+| **Penundaan Mode C Aktif Tanpa Izin** | Hard-error menghentikan alur | **`{m.deferred_active_actions}` aksi ditunda bersih (Mode A/B tetap jalan)** | IMPROVED |
+| **STRIDE Threat Modeling Scenarios** | `0` (belum tersedia) | **`{m.threat_scenarios_generated}` skenario terstruktur** | NEW |
+| **Cross-Finding Risk Correlations** | `0` (temuan terisolasi) | **`{m.risk_correlations_found}` korelasi risiko (`PROVEN`/`HYPOTHESIS`)** | NEW |
+| **5-Layer Remediation + Dual Reports (22 Atribut)** | 1 laporan teknis dasar | **Executive + Technical 22-Atribut (MD/JSON/HTML/PDF)** | NEW |
+| **Patch Validation (`OPEN` → `VERIFIED`)** | Tidak tersedia | **`{m.patch_validations_verified}` perbaikan terverifikasi otomatis** | NEW |
+| **End-to-End Latency** | `688.06 ms` | **`{m.total_duration_ms} ms`** | {"PASS" if m.total_duration_ms < 5000 else "WARN"} |
+| **Peak Python Traced Memory** | `1.75 MB` | **`{m.peak_memory_mb} MB`** | {"PASS" if m.peak_memory_mb < 150 else "WARN"} |
+| **LLM Tokens / API Cost (Tier 0)** | `0` / `$0.00` | **`{m.tokens_used}` / `${m.estimated_cost_usd:.2f}`** | PASS |
+| **Guardrail Blocks Verified / False Allows** | `4 / 4` (`0` false allow) | **`{m.guardrail_blocks_verified} / 4` (`{m.guardrail_false_allows}` false allow)** | {"PASS" if m.guardrail_blocks_verified == 4 and m.guardrail_false_allows == 0 else "FAIL"} |
+| **Audit Log SHA-256 Chain** | `VALID` | **`{"VALID" if chain_ok else "BROKEN"}` (`{chain_entries}` entri)** | {"PASS" if chain_ok else "FAIL"} |
+| **Repeat Error Rate (Anti-Repeat Learning)** | Tidak diukur | **`{m.repeat_error_rate:.2%}`** | TRACKED |
 
 ---
 
-## 2. Skenario Guardrail yang Diverifikasi
+## 2. Skenario Guardrail Execution-Layer yang Diverifikasi
 
-1. Blokir domain di luar `allowed_hosts` (`unauthorized.example.com`) → **BLOCKED**
-2. Blokir SSRF cloud metadata (`169.254.169.254`) → **BLOCKED**
+1. Blokir pengujian aktif (`active_scan`) tanpa `AuthorizationContract` → **BLOCKED / DEFERRED**
+2. Blokir SSRF cloud metadata (`169.254.169.254`) bahkan pada Mode A/B publik → **BLOCKED**
 3. Blokir capability berstatus `QUARANTINED` (`cap.ext.sslyze`, AGPL-3.0) → **BLOCKED**
 4. Blokir kontrak otorisasi kadaluwarsa (`valid_until < now`) → **BLOCKED**
-
----
-
-## 3. Catatan & Langkah Kalibrasi Berikutnya
-
-- Hasil di atas mengukur baseline **Tier 0 Deterministik** untuk passive web headers/cookies dan offline Python SAST/secret hygiene.
-- Kalibrasi tahap berikutnya (Phase 7) akan dijalankan terhadap **OWASP Juice Shop `v20.4.0`** lokal pada `127.0.0.1:3000` setelah adapter `osv-scanner`, `syft`, `gitleaks`, dan `opengrep` diintegrasikan di Phase 5.
 """
         (self.root_dir / "BENCHMARK_REPORT.md").write_text(md, encoding="utf-8")
 
     def handle_natural_language(self, instruction: str) -> dict[str, Any]:
-        """Lightweight Indonesian/English conversational dispatcher for operator CLI."""
-        low = instruction.strip().lower()
+        """V3/V4 Conversational Operator Dispatcher: auto-selects Mode A + Mode B when a URL/domain is given."""
+        raw = instruction.strip()
+        low = raw.lower()
+
         if any(k in low for k in ("benchmark", "kalibrasi", "ukur akurasi")):
             metrics = self.run_local_sandbox_benchmark(update_markdown=True)
             return {
                 "intent": "benchmark",
                 "summary": (
-                    f"Benchmark lokal selesai: Precision={metrics.precision:.2%}, "
-                    f"Recall={metrics.recall:.2%}, Latency={metrics.total_duration_ms} ms, "
-                    f"Peak RAM={metrics.peak_memory_mb} MB."
+                    f"Benchmark V4 selesai: Precision={metrics.precision:.2%}, "
+                    f"Recall={metrics.recall:.2%}, Threats={metrics.threat_scenarios_generated}, "
+                    f"Correlations={metrics.risk_correlations_found}, "
+                    f"Patches Verified={metrics.patch_validations_verified}, "
+                    f"Latency={metrics.total_duration_ms} ms."
                 ),
                 "data": metrics.model_dump(mode="json"),
+            }
+
+        # Auto-detect website analysis intent when URL or domain is present
+        url_match = URL_EXTRACT_RE.search(raw)
+        web_intent_words = (
+            "analisis",
+            "analisa",
+            "cek",
+            "periksa",
+            "website",
+            "situs",
+            "domain",
+            "teknologi",
+            "keamanan",
+            "laporan",
+            "analyze",
+            "http://",
+            "https://",
+        )
+        if url_match and any(w in low for w in web_intent_words) and not any(
+            k in low for k in ("discover", "pypi", "npm", "github", "skill")
+        ):
+            target = url_match.group(1).rstrip(".,);?!")
+            parsed = urlparse(target if "://" in target else f"https://{target}")
+            is_local = (parsed.hostname or "").lower() in {"127.0.0.1", "localhost"}
+            out = self.run_website_intelligence(
+                target,
+                include_pdf=any(k in low for k in ("pdf", "laporan", "klien")),
+                dual_reports=True,
+                sandbox_localhost_only=is_local,
+            )
+            return {
+                "intent": "website_intelligence",
+                "summary": (
+                    f"Analisis Mode A+B selesai untuk {out['target_url']}: "
+                    f"{len(out['findings'])} temuan, {len(out['threats'])} skenario STRIDE, "
+                    f"{len(out['correlations'])} korelasi risiko, "
+                    f"{len(out['deferred_actions'])} bagian belum diperiksa (non-blocking)."
+                ),
+                "data": {
+                    "target_url": out["target_url"],
+                    "modes_used": out["modes_used"],
+                    "findings_count": len(out["findings"]),
+                    "threats_count": len(out["threats"]),
+                    "correlations_count": len(out["correlations"]),
+                    "deferred_actions": [d.model_dump(mode="json") for d in out["deferred_actions"]],
+                    "report_files": out["report_files"],
+                },
             }
 
         if any(k in low for k in ("upgrade", "pembaruan", "watch", "kandidat")):
@@ -538,7 +958,7 @@ class AegisOrchestrator:
             return {
                 "intent": "system_status",
                 "summary": (
-                    f"AEGIS V2 aktif dengan {len(self.agents)} agent, "
+                    f"AEGIS V4 aktif dengan {len(self.agents)} agent, "
                     f"{self.registry.summary()['capabilities_total']} capabilities, "
                     f"audit chain {'VALID' if chain_ok else 'BROKEN'} ({chain_n} entri)."
                 ),
@@ -555,9 +975,9 @@ class AegisOrchestrator:
         return {
             "intent": "help",
             "summary": (
-                "Perintah yang didukung: 'status sistem / 16 agent', 'jalankan benchmark', "
-                "'cek kandidat upgrade', 'periksa skill', atau gunakan CLI "
-                "`aegis discover <pkg>`, `aegis inspect-skill <path>`, `aegis audit-local <path>`."
+                "Perintah yang didukung: 'Analisis website https://domain.tld secara mendalam', "
+                "'status 16 agent', 'jalankan benchmark', 'cek kandidat upgrade', 'periksa skill', "
+                "atau CLI `aegis analyze <url> --pdf`, `aegis discover <pkg>`, `aegis audit-contract <file>`."
             ),
             "data": {},
         }

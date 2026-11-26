@@ -2,6 +2,24 @@
 
 Format mengacu pada [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) dan [Semantic Versioning](https://semver.org/).
 
+## [0.4.0] — 2026-11-26 (AEGIS V3 + V4 Upgrade)
+
+### Added
+- **V3 Intelligent 4-Mode Operation & Non-Blocking Scope Guardian (`src/aegis/governance/scope_guardian.py`):**
+  - `MODE_A_PASSIVE_INTEL` & `MODE_B_DEEP_WEBSITE` berjalan otomatis pada URL/domain publik tanpa meminta kontrak pentest, sambil tetap menegakkan Kill Switch, SSRF/IP-metadata guard, capability lifecycle gate, rate limit, dan SHA-256 audit chain.
+  - `MODE_C_AUTHORIZED_ACTIVE` & `MODE_D_DEEP_ROOT_CAUSE` tetap mewajibkan `AuthorizationContract`, dengan **non-blocking deferral** (`DeferredAction`) dan **Reusable Active Contract Cache** (`data/active_contracts.json`).
+- **Mode A Passive Intelligence (`src/aegis/auditors/passive_intel.py`):** Reuse `dnspython` (ISC) untuk audit publik DNS (`A/AAAA/MX/NS/TXT/CAA`, SPF, DMARC) + Certificate Transparency (`crt.sh`) + deteksi penyedia infrastruktur.
+- **Mode B Deep Website Analysis (`src/aegis/auditors/deep_website.py`):** Reuse `beautifulsoup4` (MIT), `PassiveWebAuditor`, dan `PassiveTlsInspector` untuk fingerprinting technology stack, analisis kualitas CSP (`'unsafe-inline'`/`'unsafe-eval'`/wildcard), SRI skrip CDN, mixed content, redirect HTTP→HTTPS, observasi form autentikasi & privasi, `robots.txt`/`security.txt`, serta indikasi pustaka klien lawas (`POTENTIAL`).
+- **V4 Intelligence Suite (`src/aegis/intelligence/`):**
+  - `ThreatModelingEngine` (STRIDE & OWASP konseptual defensif + Identity/Account Security).
+  - `RiskCorrelationEngine` (korelasi lintas temuan `PROVEN` vs `HYPOTHESIS` + kontrol kompensasi).
+  - `RootCauseIntelligenceEngine` (12 kategori akar penyebab + kejujuran black-box vs white-box).
+  - `RemediationIntelligenceEngine` (5 lapis: *Immediate Mitigation, Permanent Remediation, Defense in Depth, Monitoring & Detection, Regression Prevention* + panduan kode/konfigurasi defensif).
+  - `PatchValidationEngine` (`OPEN` / `MITIGATED` / `PATCHED` / `VERIFIED` / `REOPENED` berbasis verifikasi sebelum-vs-sesudah).
+- **Dual Client Security Reports (22 Atribut V4, `src/aegis/reporting/generator.py`):** Menghasilkan **Executive Report** (bahasa bisnis sederhana) dan **Technical Remediation Report** (22 atribut lengkap per temuan) dalam Markdown, JSON, HTML, dan PDF.
+- **Anti-Repeat Error Tracking (`src/aegis/memory/store.py`):** Melacak `recurrence_count` & `repeat_error_rate` di SQLite.
+- **CLI & MCP Auto-Mode:** `aegis analyze <url> --pdf`, conversational URL auto-routing (`aegis ask` / `aegis chat`), dan MCP tool `aegis_analyze_website`.
+
 ## [0.3.0-alpha] — 2026-11-26
 
 ### Added

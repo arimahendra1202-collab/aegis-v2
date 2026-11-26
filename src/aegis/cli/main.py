@@ -436,6 +436,52 @@ def mcp_serve(
 
 
 @app.command()
+def analyze(
+    url: Annotated[str, typer.Argument(help="URL atau domain website untuk analisis Mode A + Mode B otomatis.")],
+    pdf: Annotated[bool, typer.Option("--pdf/--no-pdf", help="Ekspor laporan Executive & Technical PDF.")] = True,
+    source_path: Annotated[Path | None, typer.Option("--source", help="Opsional direktori source code lokal (Mode D).")] = None,
+    openapi: Annotated[Path | None, typer.Option("--openapi", help="Opsional file OpenAPI/Swagger (Mode D).")] = None,
+    contract_path: Annotated[Path | None, typer.Option("--contract", help="Opsional file AuthorizationContract (Mode C/D).")] = None,
+    no_dns: Annotated[bool, typer.Option("--no-dns", help="Lewati kueri DNS publik.")] = False,
+    no_ct: Annotated[bool, typer.Option("--no-ct", help="Lewati kueri Certificate Transparency (crt.sh).")] = False,
+    output_dir: Annotated[Path, typer.Option("--output-dir", "-o")] = Path("reports"),
+) -> None:
+    """Analisis website mendalam otomatis (Mode A Passive Intel + Mode B Deep Website + V4 Threat/Correlation + Dual Reports)."""
+    orch = AegisOrchestrator()
+    contract = None
+    if contract_path:
+        contract, _ = load_contract_file(contract_path)
+    parsed = urlparse(url if "://" in url else f"https://{url}")
+    is_local = (parsed.hostname or "").lower() in {"127.0.0.1", "localhost"}
+
+    out = orch.run_website_intelligence(
+        url,
+        contract=contract,
+        source_path=source_path,
+        openapi_path=openapi,
+        output_dir=output_dir,
+        query_dns=not no_dns,
+        query_ct=not no_ct,
+        include_pdf=pdf,
+        dual_reports=True,
+        sandbox_localhost_only=is_local,
+    )
+    prof = out.get("website_profile") or {}
+    techs = ", ".join(t["name"] for t in prof.get("tech_stack", [])) or "Tidak terdeteksi"
+    console.print(
+        Panel.fit(
+            f"Target         : [bold]{out['target_url']}[/bold]\n"
+            f"Mode Aktif     : [cyan]{', '.join(out['modes_used'])}[/cyan]\n"
+            f"Tech Stack     : {techs}\n"
+            f"Temuan         : [bold]{len(out['findings'])}[/bold] | STRIDE Threats: [bold]{len(out['threats'])}[/bold] | Korelasi Risiko: [bold]{len(out['correlations'])}[/bold]\n"
+            f"Ditunda/Belum  : {len(out['deferred_actions'])} bagian (Non-Blocking)\n"
+            f"Laporan Dual   :\n{json.dumps(out['report_files'], indent=2)}",
+            title="AEGIS V4 Website Intelligence Selesai",
+        )
+    )
+
+
+@app.command()
 def benchmark(
     no_update_md: bool = typer.Option(False, "--no-update-md", help="Jangan tulis ulang BENCHMARK_REPORT.md."),
 ) -> None:

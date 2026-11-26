@@ -129,6 +129,20 @@ class AegisMemoryStore:
                     target_fixture TEXT NOT NULL,
                     metrics_json TEXT NOT NULL
                 );
+
+                CREATE TABLE IF NOT EXISTS error_tracking (
+                    error_signature TEXT PRIMARY KEY,
+                    agent_id TEXT NOT NULL,
+                    error_classification TEXT NOT NULL,
+                    root_cause TEXT NOT NULL,
+                    lesson_learned TEXT NOT NULL,
+                    fix_applied TEXT NOT NULL DEFAULT '',
+                    regression_test TEXT NOT NULL DEFAULT '',
+                    resolution_status TEXT NOT NULL DEFAULT 'OPEN',
+                    recurrence_count INTEGER NOT NULL DEFAULT 1,
+                    first_seen TEXT NOT NULL,
+                    last_seen TEXT NOT NULL
+                );
                 """
             )
             if self.vec_enabled:
@@ -314,7 +328,86 @@ class AegisMemoryStore:
             confidence=0.9,
             tags=[record.agent_id, record.outcome],
         )
+        if record.outcome != "SUCCESS":
+            self.track_error(
+                agent_id=record.agent_id,
+                error_classification=record.error_classification or "UNCLASSIFIED",
+                root_cause=record.root_cause or record.lesson_learned,
+                lesson_learned=record.lesson_learned,
+                fix_applied=record.proposed_improvement or "",
+                regression_test=record.proposed_test_case or "",
+                resolution_status=record.resolution_status,
+            )
         return row_id
+
+    def track_error(
+        self,
+        *,
+        agent_id: str,
+        error_classification: str,
+        root_cause: str,
+        lesson_learned: str,
+        fix_applied: str = "",
+        regression_test: str = "",
+        resolution_status: str = "OPEN",
+    ) -> int:
+        """Tracks unique errors and measures recurrence count for V4 Anti-Repeat Error learning."""
+        now = datetime.now(UTC).isoformat()
+        sig = hashlib.sha256(
+            f"{agent_id}::{error_classification}::{root_cause[:120]}".encode()
+        ).hexdigest()[:24]
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT recurrence_count FROM error_tracking WHERE error_signature = ?", (sig,)
+            ).fetchone()
+            if row:
+                new_count = int(row["recurrence_count"]) + 1
+                conn.execute(
+                    """
+                    UPDATE error_tracking
+                    SET recurrence_count = ?, last_seen = ?, fix_applied = COALESCE(NULLIF(?, ''), fix_applied),
+                        regression_test = COALESCE(NULLIF(?, ''), regression_test),
+                        resolution_status = ?
+                    WHERE error_signature = ?
+                    """,
+                    (new_count, now, fix_applied, regression_test, resolution_status, sig),
+                )
+                return new_count
+            conn.execute(
+                """
+                INSERT INTO error_tracking
+                    (error_signature, agent_id, error_classification, root_cause, lesson_learned,
+                     fix_applied, regression_test, resolution_status, recurrence_count, first_seen, last_seen)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
+                """,
+                (
+                    sig,
+                    agent_id,
+                    error_classification,
+                    root_cause,
+                    lesson_learned,
+                    fix_applied,
+                    regression_test,
+                    resolution_status,
+                    now,
+                    now,
+                ),
+            )
+            return 1
+
+    def repeat_error_metrics(self) -> dict[str, Any]:
+        with self._connect() as conn:
+            rows = conn.execute("SELECT recurrence_count, resolution_status FROM error_tracking").fetchall()
+        total_unique = len(rows)
+        repeated = sum(1 for r in rows if int(r["recurrence_count"]) > 1)
+        resolved = sum(1 for r in rows if str(r["resolution_status"]) == "RESOLVED")
+        rate = round(repeated / total_unique, 4) if total_unique else 0.0
+        return {
+            "unique_errors": total_unique,
+            "repeated_errors": repeated,
+            "resolved_errors": resolved,
+            "repeat_error_rate": rate,
+        }
 
     def record_benchmark(self, metrics: BenchmarkMetrics) -> None:
         with self._connect() as conn:

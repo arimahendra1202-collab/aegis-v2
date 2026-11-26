@@ -45,45 +45,43 @@ AEGIS V2 adalah platform intelijen dan audit keamanan multi-agent yang dirancang
 # 1. Sinkronisasi environment virtual Python 3.11 (ringan, tanpa Docker)
 uv sync --python 3.11
 
-# 2. Lihat status sistem, registry, scanner eksternal, dan 16 agent terdaftar
+# 2. Analisis Website Mendalam Otomatis (AEGIS V3/V4: Mode A + Mode B + STRIDE + Korelasi + Dual Executive/Technical PDF — tanpa kontrak pentest!)
+uv run aegis analyze https://domain-anda.id --pdf
+
+# 3. Interaksi natural language (otomatis memilih Mode A + Mode B saat diberi URL)
+uv run aegis ask "Analisis website https://domain-anda.id secara mendalam dan buat laporan klien"
+uv run aegis chat
+
+# 4. Lihat status sistem, registry, scanner eksternal, dan 16 agent terdaftar
 uv run aegis status
 uv run aegis tools
 
-# 3. Jalankan discovery teknologi live & Technology Watch (Phase 11)
+# 5. Jalankan discovery teknologi live & Technology Watch (Phase 11)
 uv run aegis discover "fastmcp" --source pypi
 uv run aegis watch
 
-# 4. Periksa keamanan sebuah file SKILL.md sebelum diadopsi
+# 6. Periksa keamanan sebuah file SKILL.md sebelum diadopsi
 uv run aegis inspect-skill skills/passive-web-audit/SKILL.md
 
-# 5. Jalankan audit lokal defensif (Built-in SAST + OpenAPI + Bandit + Gitleaks + Syft + PDF)
+# 7. Jalankan audit lokal defensif Mode D (Built-in SAST + OpenAPI + Bandit + Gitleaks + Syft + PDF)
 uv run aegis audit-local src --engagement-id self-audit --external --pdf
 
-# 6. Alur Engagement Klien Terotorisasi (Phase 10: RoE Contract -> Pre-Flight Gate -> Isolated Audit + PDF -> Retention Purge)
+# 8. Alur Engagement Kontrak Klien (Mode C/D: RoE Contract -> Pre-Flight Gate -> Isolated Audit + PDF -> Retention Purge)
 uv run aegis contract-init data/client_roe.yaml --engagement-id client-01 --client "PT Contoh" --authorized-by "CISO" --local-root src
 uv run aegis contract-validate data/client_roe.yaml
 uv run aegis audit-contract data/client_roe.yaml --source src --pdf
 uv run aegis client-list
 uv run aegis client-purge --expired
 
-# 7. Enrich CVE secara live via CISA KEV + FIRST EPSS (di-cache di SQLite)
+# 9. Enrich CVE secara live via CISA KEV + FIRST EPSS (di-cache di SQLite)
 uv run aegis cve-intel CVE-2021-44228
 
-# 8. Jalankan server FastMCP (Skills over MCP & Defensive Tools)
+# 10. Jalankan server FastMCP (Skills over MCP & Defensive Tools)
 uv run aegis mcp-serve --show-config
 uv run aegis mcp-serve
 
-# 9. Jalankan benchmark 3-permukaan (HTTP + SAST + OpenAPI 3.0) di sandbox lokal 127.0.0.1
+# 11. Jalankan benchmark V4 Before/After pada laboratorium lokal 127.0.0.1
 uv run aegis benchmark
-
-# 10. Kalibrasi Phase 7 OWASP Juice Shop (on-demand Docker, terikat 127.0.0.1:3000)
-# docker compose -f docker-compose.sandbox.yml up -d
-# uv run aegis sandbox-audit http://127.0.0.1:3000/
-# docker compose -f docker-compose.sandbox.yml down
-
-# 11. Interaksi natural language operator (satu-kali & sesi interaktif REPL)
-uv run aegis ask "Tampilkan status registry dan cek kesiapan 16 agent"
-uv run aegis chat
 
 # 12. Jalankan seluruh automated test suite & linter
 uv run pytest -v

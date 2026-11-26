@@ -6,13 +6,20 @@ from pathlib import Path
 from typing import Any
 
 from aegis.agents.base import AgentContext, BaseAgent
+from aegis.auditors.deep_website import DeepWebsiteAnalyzer
 from aegis.auditors.external_adapters import ExternalToolHub
 from aegis.auditors.local_sast import LocalSastAuditor
 from aegis.auditors.openapi_auditor import OpenApiSecurityAuditor
+from aegis.auditors.passive_intel import PassiveIntelligenceAuditor
 from aegis.auditors.passive_tls import PassiveTlsInspector
 from aegis.auditors.passive_web import PassiveWebAuditor
 from aegis.auditors.supply_chain import SupplyChainAuditor
 from aegis.auditors.threat_intel import ThreatIntelEnricher
+from aegis.intelligence.correlation import RiskCorrelationEngine
+from aegis.intelligence.patch_validator import PatchValidationEngine
+from aegis.intelligence.remediation import RemediationIntelligenceEngine
+from aegis.intelligence.root_cause import RootCauseIntelligenceEngine
+from aegis.intelligence.threat_model import ThreatModelingEngine
 from aegis.models import (
     AegisFinding,
     AgentResult,
@@ -21,6 +28,7 @@ from aegis.models import (
     FindingStatus,
     ModelTier,
     Severity,
+    WebsiteProfile,
 )
 
 CWE_RCA_KB: dict[str, tuple[str, str]] = {
@@ -333,28 +341,73 @@ class SecurityAuditAgent(BaseAgent):
     role = "Security Audit Agent"
     permissions = ("audit_passive_web", "audit_tls", "audit_sast")
     preferred_tier = ModelTier.TIER_0_DETERMINISTIC
-    success_criteria = "Menjalankan audit pasif & non-destruktif dalam batas AuthorizationContract."
+    success_criteria = "Menjalankan Mode A/B website intelligence dan Mode D SAST/OpenAPI sesuai Scope Guardian."
 
     def execute(self, ctx: AgentContext, task: AgentTask) -> AgentResult:
-        contract = AuthorizationContract.model_validate(task.payload["contract"])
+        raw_contract = task.payload.get("contract")
+        contract = AuthorizationContract.model_validate(raw_contract) if raw_contract else None
+        sandbox_local = bool(
+            task.payload.get("sandbox_localhost_only")
+            or (contract and contract.sandbox_localhost_only)
+        )
         findings: list[AegisFinding] = []
         meta: dict[str, Any] = {}
+        profile: WebsiteProfile | None = None
 
-        if "target_url" in task.payload:
+        # Mode A + Mode B Deep Website Intelligence (NO pentest contract required on public URLs!)
+        if "website_url" in task.payload:
+            url = str(task.payload["website_url"])
+            deep_analyzer = DeepWebsiteAnalyzer(ctx.guardian)
+            profile, web_findings = deep_analyzer.analyze_url(
+                url,
+                contract=contract,
+                sandbox_localhost_only=sandbox_local,
+                check_aux_files=bool(task.payload.get("check_aux_files", True)),
+            )
+            findings.extend(web_findings)
+
+            if bool(task.payload.get("run_passive_intel", True)):
+                intel = PassiveIntelligenceAuditor(ctx.guardian).analyze_domain(
+                    url,
+                    contract=contract,
+                    query_dns=bool(task.payload.get("query_dns", True)),
+                    query_ct=bool(task.payload.get("query_ct", True)),
+                    sandbox_localhost_only=sandbox_local,
+                )
+                findings.extend(intel["findings"])
+                profile = profile.model_copy(
+                    update={
+                        "dns_records": intel["dns_records"],
+                        "email_security": intel["email_security"],
+                        "ct_subdomains_count": len(intel["ct_subdomains"]),
+                        "ct_sample_subdomains": intel["ct_subdomains"][:20],
+                        "tech_stack": list(profile.tech_stack) + list(intel["tech_hints"]),
+                        "sources_consulted": list(profile.sources_consulted) + list(intel["sources"]),
+                        "limitations": list(profile.limitations) + list(intel["limitations"]),
+                    }
+                )
+            meta["website_profile"] = profile.model_dump(mode="json")
+
+        elif "target_url" in task.payload:
             web_res = PassiveWebAuditor(ctx.guardian).audit_url(
-                str(task.payload["target_url"]), contract
+                str(task.payload["target_url"]),
+                contract,
+                sandbox_localhost_only=sandbox_local,
             )
             findings.extend(web_res["findings"])  # type: ignore[arg-type]
             meta["passive_web"] = {k: v for k, v in web_res.items() if k != "findings"}
 
         if "tls_host" in task.payload:
             tls_res = PassiveTlsInspector(ctx.guardian).inspect_host(
-                str(task.payload["tls_host"]), int(task.payload.get("tls_port", 443)), contract
+                str(task.payload["tls_host"]),
+                int(task.payload.get("tls_port", 443)),
+                contract,
+                sandbox_localhost_only=sandbox_local,
             )
             findings.extend(tls_res["findings"])  # type: ignore[arg-type]
             meta["passive_tls"] = {k: v for k, v in tls_res.items() if k != "findings"}
 
-        if "source_path" in task.payload:
+        if "source_path" in task.payload and contract is not None:
             src_dir = Path(str(task.payload["source_path"]))
             sast_res = LocalSastAuditor(ctx.guardian).scan_directory(src_dir, contract)
             findings.extend(sast_res["findings"])  # type: ignore[arg-type]
@@ -374,7 +427,7 @@ class SecurityAuditAgent(BaseAgent):
                         findings.extend(gl_res.get("findings") or [])
                 meta["external_tools_used"] = ext_used
 
-        if "openapi_path" in task.payload:
+        if "openapi_path" in task.payload and contract is not None:
             api_res = OpenApiSecurityAuditor(ctx.guardian).audit_spec_file(
                 Path(str(task.payload["openapi_path"])), contract
             )
@@ -397,7 +450,7 @@ class FindingValidationAgent(BaseAgent):
     role = "Finding Validation Agent"
     permissions = ("read_findings", "sanitize_evidence")
     preferred_tier = ModelTier.TIER_0_DETERMINISTIC
-    success_criteria = "Deduplikasi, sanitasi secret/prompt-injection, dan kalibrasi CONFIRMED/INDICATION/HYPOTHESIS."
+    success_criteria = "Deduplikasi, sanitasi secret/prompt-injection, dan kalibrasi CONFIRMED/POTENTIAL/INFORMATIONAL/NOT_ASSESSED."
 
     def execute(self, ctx: AgentContext, task: AgentTask) -> AgentResult:
         raw_items = task.payload.get("findings") or []
@@ -409,10 +462,12 @@ class FindingValidationAgent(BaseAgent):
             san = ctx.sanitizer.sanitize(f.sanitized_evidence)
             redacted_total += san.secrets_redacted
             status = f.validation_status
-            if f.confidence < 0.6:
-                status = FindingStatus.HYPOTHESIS
+            if status in {FindingStatus.INDICATION, FindingStatus.HYPOTHESIS}:
+                status = FindingStatus.POTENTIAL
+            if f.severity == Severity.INFO and status != FindingStatus.NOT_ASSESSED:
+                status = FindingStatus.INFORMATIONAL
             elif f.confidence < 0.85 and status == FindingStatus.CONFIRMED:
-                status = FindingStatus.INDICATION
+                status = FindingStatus.POTENTIAL
             updated = f.model_copy(
                 update={"sanitized_evidence": san.sanitized_text, "validation_status": status}
             )
@@ -437,33 +492,43 @@ class RootCauseAnalysisAgent(BaseAgent):
     role = "Root Cause Analysis Agent"
     permissions = ("read_findings", "read_knowledge")
     preferred_tier = ModelTier.TIER_0_DETERMINISTIC
-    success_criteria = "Menyediakan akar penyebab berbasis bukti dan menyatakan keterbatasan akses secara jujur."
+    success_criteria = "Root Cause Intelligence, STRIDE Threat Modeling, dan Risk Correlation berbasis bukti."
 
     def execute(self, ctx: AgentContext, task: AgentTask) -> AgentResult:
-        items = task.payload.get("findings") or []
-        enriched: list[AegisFinding] = []
-        for item in items:
-            f = item if isinstance(item, AegisFinding) else AegisFinding.model_validate(item)
-            updates: dict[str, Any] = {}
-            if f.cwe_id in CWE_RCA_KB:
-                rc_note, asvs = CWE_RCA_KB[f.cwe_id]
-                if not f.asvs_ref:
-                    updates["asvs_ref"] = asvs
-                if "Memerlukan analisis lanjutan" in f.root_cause:
-                    updates["root_cause"] = rc_note
-            if f.validation_status != FindingStatus.CONFIRMED and not f.additional_info_needed:
-                updates["additional_info_needed"] = (
-                    "Akses konfigurasi runtime atau kode sumber terkait diperlukan untuk mengonfirmasi akar penyebab 100%."
-                )
-            enriched.append(f.model_copy(update=updates) if updates else f)
+        items = [
+            f if isinstance(f, AegisFinding) else AegisFinding.model_validate(f)
+            for f in (task.payload.get("findings") or [])
+        ]
+        raw_profile = task.payload.get("website_profile")
+        profile = WebsiteProfile.model_validate(raw_profile) if raw_profile else None
+        has_source = bool(task.payload.get("has_source_access", False))
+
+        # 1. Deep V4 Root Cause Intelligence
+        enriched = RootCauseIntelligenceEngine().analyze(items, has_source_access=has_source)
+
+        # 2. Threat Intel Enrichment (CISA KEV + FIRST EPSS)
         if bool(task.payload.get("online_threat_intel", False)):
             enriched = ThreatIntelEnricher(ctx.memory).enrich_findings(enriched, online=True)
+
+        # 3. Cross-Finding Risk Correlation Engine
+        enriched, correlations = RiskCorrelationEngine().correlate(enriched)
+
+        # 4. STRIDE & OWASP Threat Modeling Engine
+        threats = ThreatModelingEngine().generate(enriched, profile=profile)
+
         return AgentResult(
             agent_id=self.agent_id,
             role=self.role,
             task_id=task.task_id,
             success=True,
-            summary=f"Analisis akar penyebab selesai untuk {len(enriched)} temuan.",
+            summary=(
+                f"V4 Intelligence selesai: {len(enriched)} temuan dianalisis, "
+                f"{len(threats)} skenario STRIDE, {len(correlations)} korelasi risiko."
+            ),
+            data={
+                "threats": [t.model_dump(mode="json") for t in threats],
+                "correlations": [c.model_dump(mode="json") for c in correlations],
+            },
             findings=enriched,
         )
 
@@ -473,13 +538,29 @@ class RemediationAgent(BaseAgent):
     role = "Remediation Agent"
     permissions = ("read_findings", "read_knowledge")
     preferred_tier = ModelTier.TIER_0_DETERMINISTIC
-    success_criteria = "Menyusun prioritas perbaikan berbasis risiko dan rencana retest terverifikasi."
+    success_criteria = "Menyusun 5-Layer Remediation Intelligence, panduan kode defensif, dan Patch Validation."
 
     def execute(self, ctx: AgentContext, task: AgentTask) -> AgentResult:
-        items = task.payload.get("findings") or []
+        items = [
+            item if isinstance(item, AegisFinding) else AegisFinding.model_validate(item)
+            for item in (task.payload.get("findings") or [])
+        ]
+        enriched = RemediationIntelligenceEngine().enrich(items)
+
+        patch_validations = []
+        if "after_findings" in task.payload:
+            after_items = [
+                item if isinstance(item, AegisFinding) else AegisFinding.model_validate(item)
+                for item in (task.payload.get("after_findings") or [])
+            ]
+            enriched, patch_validations = PatchValidationEngine().validate(
+                enriched,
+                after_items,
+                regression_tests_passed=bool(task.payload.get("regression_tests_passed", True)),
+            )
+
         roadmap: list[dict[str, Any]] = []
-        for item in items:
-            f = item if isinstance(item, AegisFinding) else AegisFinding.model_validate(item)
+        for f in enriched:
             sla = (
                 "P1 (0-7 hari)"
                 if f.severity in {Severity.CRITICAL, Severity.HIGH}
@@ -490,7 +571,9 @@ class RemediationAgent(BaseAgent):
                     "finding_id": f.finding_id,
                     "priority": sla,
                     "severity": f.severity.value,
-                    "remediation": f.remediation,
+                    "patch_status": f.patch_status.value,
+                    "immediate_mitigation": f.remediation_layers.immediate_mitigation if f.remediation_layers else f.remediation,
+                    "permanent_remediation": f.remediation,
                     "retest_plan": f.retest_plan,
                 }
             )
@@ -499,12 +582,12 @@ class RemediationAgent(BaseAgent):
             role=self.role,
             task_id=task.task_id,
             success=True,
-            summary=f"Remediation roadmap tersusun untuk {len(roadmap)} temuan.",
-            data={"remediation_roadmap": roadmap},
-            findings=[
-                item if isinstance(item, AegisFinding) else AegisFinding.model_validate(item)
-                for item in items
-            ],
+            summary=f"5-Layer Remediation tersusun untuk {len(roadmap)} temuan.",
+            data={
+                "remediation_roadmap": roadmap,
+                "patch_validations": [pv.model_dump(mode="json") for pv in patch_validations],
+            },
+            findings=enriched,
         )
 
 
@@ -604,19 +687,60 @@ class ProfessionalReportingAgent(BaseAgent):
     role = "Professional Reporting Agent"
     permissions = ("read_findings", "write_reports")
     preferred_tier = ModelTier.TIER_0_DETERMINISTIC
-    success_criteria = "Menghasilkan laporan Markdown, JSON, dan HTML (Print-to-PDF) dengan bukti aman & limitasi jelas."
+    success_criteria = "Menghasilkan Executive & Technical Report (22 atribut V4) dalam MD, JSON, HTML, dan PDF."
 
     def execute(self, ctx: AgentContext, task: AgentTask) -> AgentResult:
-        contract = AuthorizationContract.model_validate(task.payload["contract"])
+        from aegis.models import (
+            DeferredAction,
+            PatchValidationResult,
+            RiskCorrelation,
+            ThreatScenario,
+        )
+
+        raw_contract = task.payload.get("contract")
+        contract = AuthorizationContract.model_validate(raw_contract) if raw_contract else None
         findings = [
             f if isinstance(f, AegisFinding) else AegisFinding.model_validate(f)
             for f in (task.payload.get("findings") or [])
         ]
+        raw_profile = task.payload.get("website_profile")
+        profile = WebsiteProfile.model_validate(raw_profile) if raw_profile else None
+        threats = [
+            t if isinstance(t, ThreatScenario) else ThreatScenario.model_validate(t)
+            for t in (task.payload.get("threats") or [])
+        ]
+        correlations = [
+            c if isinstance(c, RiskCorrelation) else RiskCorrelation.model_validate(c)
+            for c in (task.payload.get("correlations") or [])
+        ]
+        deferred = [
+            d if isinstance(d, DeferredAction) else DeferredAction.model_validate(d)
+            for d in (task.payload.get("deferred_actions") or [])
+        ]
+        patch_vals = [
+            p if isinstance(p, PatchValidationResult) else PatchValidationResult.model_validate(p)
+            for p in (task.payload.get("patch_validations") or [])
+        ]
         out_dir = Path(str(task.payload.get("output_dir") or (ctx.registry.root_dir / "reports")))
-        scope_summary = str(task.payload.get("scope_summary") or ", ".join(contract.allowed_hosts))
+        scope_summary = str(
+            task.payload.get("scope_summary")
+            or (profile.final_url if profile else (", ".join(contract.allowed_hosts) if contract else "local"))
+        )
         include_pdf = bool(task.payload.get("include_pdf", False))
+        dual_reports = bool(task.payload.get("dual_reports", False))
         files = ctx.reporter.write_bundle(
-            out_dir, contract, findings, scope_summary, include_pdf=include_pdf
+            out_dir,
+            contract,
+            findings,
+            scope_summary,
+            include_pdf=include_pdf,
+            dual_reports=dual_reports,
+            profile=profile,
+            threats=threats,
+            correlations=correlations,
+            deferred_actions=deferred,
+            patch_validations=patch_vals,
+            modes_used=task.payload.get("modes_used"),
         )
         return AgentResult(
             agent_id=self.agent_id,
