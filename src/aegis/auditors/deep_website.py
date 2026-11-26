@@ -14,6 +14,7 @@ Reuses PassiveWebAuditor + PassiveTlsInspector and adds:
 from __future__ import annotations
 
 import re
+import time
 from typing import Any
 from urllib.parse import urlparse
 
@@ -92,7 +93,9 @@ class DeepWebsiteAnalyzer:
             max_redirects=5,
             headers={"User-Agent": "AEGIS-V3-DeepWebsiteAnalyzer/0.4 (Passive Security Review)"},
         ) as client:
+            t_http = time.perf_counter()
             resp = client.get(normalized_url)
+            http_ms = round((time.perf_counter() - t_http) * 1000, 1)
             status_code = resp.status_code
             final_url = str(resp.url)
             tool_statuses.append(
@@ -100,6 +103,7 @@ class DeepWebsiteAnalyzer:
                     tool_name="passive_http_get",
                     status="OK",
                     detail=f"HTTP {status_code} ({len(resp.content)} bytes)",
+                    duration_ms=http_ms,
                 )
             )
             redirect_chain = [str(r.url) for r in resp.history] + [final_url]
@@ -109,13 +113,40 @@ class DeepWebsiteAnalyzer:
             if "html" in ctype or "text" in ctype or not ctype:
                 html_body = resp.text[:200_000]
 
-            # 2. Reuse PassiveWebAuditor header/cookie rules directly on observed response
-            findings.extend(
-                self.web_auditor._evaluate_headers(final_url, status_code, headers_lower, set_cookies)
+            # Guard: Never evaluate WAF/CAPTCHA anti-bot interstitial headers as origin application findings,
+            # and NEVER attempt to solve or bypass anti-bot challenges.
+            is_antibot_challenge = (
+                headers_lower.get("cf-mitigated", "").lower() == "challenge"
+                or (
+                    status_code in {403, 429, 503}
+                    and (
+                        "challenges.cloudflare.com" in headers_lower.get("content-security-policy", "").lower()
+                        or "just a moment..." in html_body[:2048].lower()
+                    )
+                )
             )
+            if is_antibot_challenge:
+                tool_statuses[-1] = ToolExecutionStatus(
+                    tool_name="passive_http_get",
+                    status="BLOCKED_CHALLENGE",
+                    detail=f"HTTP {status_code} anti-bot/WAF challenge terdeteksi (tidak dilewati sesuai kebijakan).",
+                    duration_ms=http_ms,
+                )
+                limitations.append(
+                    f"Respons HTTP {status_code} merupakan halaman anti-bot/WAF challenge (mis. Cloudflare `cf-mitigated: challenge`). "
+                    "AEGIS tidak melewati CAPTCHA/anti-bot challenge; header dan HTML halaman challenge TIDAK dinilai sebagai konfigurasi aplikasi origin."
+                )
+                html_body = ""
+            else:
+                # 2. Reuse PassiveWebAuditor header/cookie rules directly on observed response
+                findings.extend(
+                    self.web_auditor._evaluate_headers(final_url, status_code, headers_lower, set_cookies)
+                )
 
-            # 3. Deep CSP Quality Analysis (when CSP exists, evaluate unsafe directives)
-            findings.extend(self._evaluate_csp_quality(final_url, headers_lower.get("content-security-policy", "")))
+                # 3. Deep CSP Quality Analysis (when CSP exists, evaluate unsafe directives)
+                findings.extend(
+                    self._evaluate_csp_quality(final_url, headers_lower.get("content-security-policy", ""))
+                )
 
             # 4. Check HTTP -> HTTPS redirect enforcement (if HTTPS target & non-loopback or explicit)
             http_enforced: bool | None = None
@@ -125,7 +156,7 @@ class DeepWebsiteAnalyzer:
             # 5. Passive public hygiene files (robots.txt, /.well-known/security.txt)
             robots_present: bool | None = None
             security_txt_present: bool | None = None
-            if check_aux_files:
+            if check_aux_files and not is_antibot_challenge:
                 base_origin = f"{urlparse(final_url).scheme}://{urlparse(final_url).netloc}"
                 robots_present = self._check_public_file(client, f"{base_origin}/robots.txt")
                 security_txt_present = self._check_public_file(
@@ -157,6 +188,7 @@ class DeepWebsiteAnalyzer:
         tls_summary: dict[str, Any] = {}
         final_parsed = urlparse(final_url)
         if final_parsed.scheme.lower() == "https":
+            t_tls = time.perf_counter()
             try:
                 tls_res = self.tls_inspector.inspect_host(
                     final_parsed.hostname or domain,
@@ -164,6 +196,7 @@ class DeepWebsiteAnalyzer:
                     contract=contract,
                     sandbox_localhost_only=sandbox_localhost_only,
                 )
+                tls_ms = round((time.perf_counter() - t_tls) * 1000, 1)
                 tls_summary = {
                     "protocol_version": tls_res.get("protocol_version"),
                     "cipher": tls_res.get("cipher"),
@@ -176,12 +209,19 @@ class DeepWebsiteAnalyzer:
                         tool_name="passive_tls",
                         status="OK",
                         detail=f"Protocol={tls_summary.get('protocol_version')}, Expiry={tls_summary.get('certificate_not_after')}",
+                        duration_ms=tls_ms,
                     )
                 )
             except Exception as exc:
+                tls_ms = round((time.perf_counter() - t_tls) * 1000, 1)
                 limitations.append(f"Inspeksi TLS gagal diselesaikan: {type(exc).__name__}")
                 tool_statuses.append(
-                    ToolExecutionStatus(tool_name="passive_tls", status="FAILED", detail=type(exc).__name__)
+                    ToolExecutionStatus(
+                        tool_name="passive_tls",
+                        status="FAILED",
+                        detail=type(exc).__name__,
+                        duration_ms=tls_ms,
+                    )
                 )
         else:
             limitations.append("Endpoint diakses melalui HTTP polos (tanpa TLS); inspeksi sertifikat TLS dilewati.")
@@ -204,9 +244,21 @@ class DeepWebsiteAnalyzer:
             "logika bisnis internal, dan area pasca-login berstatus NOT ASSESSED sampai akses/otorisasi Mode C/D diberikan."
         )
 
-        safe_headers = {
-            k: self.sanitizer.sanitize(v).sanitized_text for k, v in headers_lower.items()
-        }
+        safe_headers: dict[str, str] = {}
+        for k, v in headers_lower.items():
+            if k == "set-cookie":
+                masked_cookies: list[str] = []
+                for raw_ck in set_cookies:
+                    parts = [p.strip() for p in raw_ck.split(";") if p.strip()]
+                    if parts and "=" in parts[0]:
+                        ck_name = parts[0].split("=", 1)[0].strip()
+                        attrs = "; ".join(parts[1:])
+                        masked_cookies.append(
+                            f"{ck_name}=[REDACTED:COOKIE_VALUE]{('; ' + attrs) if attrs else ''}"
+                        )
+                safe_headers[k] = " | ".join(masked_cookies) or "[REDACTED:COOKIE_VALUE]"
+            else:
+                safe_headers[k] = self.sanitizer.sanitize(v).sanitized_text
         profile = WebsiteProfile(
             target_url=normalized_url,
             domain=domain,
@@ -302,7 +354,14 @@ class DeepWebsiteAnalyzer:
     def _check_public_file(client: httpx.Client, url: str) -> bool | None:
         try:
             r = client.get(url, follow_redirects=True, timeout=5.0)
-            return r.status_code == 200 and len(r.text.strip()) > 0
+            body = r.text.strip()
+            if r.status_code != 200 or not body:
+                return False
+            low = body[:1000].lower()
+            # Guard against SPA / framework soft-200 HTML catch-all pages
+            if "<!doctype html" in low or "<html" in low:
+                return False
+            return not (url.endswith("security.txt") and "contact:" not in low)
         except httpx.HTTPError:
             return None
 

@@ -76,3 +76,12 @@ Berkas ini dikelola secara kolaboratif oleh engineer dan `ContinuousLearningAgen
 - **Pelajaran:** Menjalankan subagent AI adversarial secara paralel di atas pemeriksaan deterministik berhasil menangkap bias template yang tidak terdeteksi oleh rule statis semata.
 - **Perbaikan Diterapkan:** Membangun `HostAiParallelBridge` (`src/aegis/routing/host_bridge.py`), memperbaiki `TM-STRIDE-E-03` agar strictly evidence-gated di `src/aegis/intelligence/threat_model.py`, mengukur `duration_ms` real di `src/aegis/auditors/passive_intel.py`, dan menyeragamkan `rua=mailto:dmarc@` di `src/aegis/intelligence/remediation.py`.
 - **Test Case Terkait:** `tests/test_v5_intelligence_qa_and_reports.py::test_host_ai_parallel_bridge_merges_overlay_and_passes_qa`
+
+## LL-009 — Redaksi Struktural `Set-Cookie`, Guard Soft-200 `security.txt`, & Kalibrasi Korelasi Cookie Load Balancer
+- **Tanggal:** 2026-11-26
+- **Kategori:** `PRIVACY_AND_FALSE_POSITIVE_PREVENTION`
+- **Observasi:** Saat menjalankan audit paralel pada target Cloudflare + Laravel nyata, subagent adversarial QA menangkap 3 kelemahan halus pada auditor pasif: (1) cookie framework custom pada `headers_observed["set-cookie"]` tidak teredaksi oleh regex nama generik, (2) `_check_public_file` menganggap halaman HTML soft-200 sebagai `security.txt` valid, dan (3) `CORR-01-CSP-COOKIE` menaikkan cookie routing load balancer (`ROUTEID` yang sudah `HttpOnly; Secure`) menjadi `PROVEN | HIGH`.
+- **Akar Penyebab:** Sanitasi `Set-Cookie` berbasis daftar nama tetap, pengecekan `security.txt` hanya melihat `status_code == 200`, dan aturan korelasi belum membedakan cookie infrastruktur dari cookie sesi tanpa `HttpOnly`.
+- **Pelajaran:** Redaksi `Set-Cookie` wajib struktural untuk seluruh nama cookie, pemeriksaan RFC 9116 `security.txt` wajib menolak HTML & memverifikasi `Contact:`, serta korelasi cookie harus membedakan cookie infrastruktur vs autentikasi.
+- **Perbaikan Diterapkan:** Redaksi struktural seluruh `Set-Cookie` + pengukuran `duration_ms` real + guard soft-200 `security.txt` di `src/aegis/auditors/deep_website.py`, kalibrasi `CORR-01-CSP-COOKIE` di `src/aegis/intelligence/correlation.py`, serta pembedaan narasi DMARC `missing` vs `p=none` di `src/aegis/intelligence/business_explainer.py`.
+- **Test Case Terkait:** `tests/test_v5_intelligence_qa_and_reports.py`

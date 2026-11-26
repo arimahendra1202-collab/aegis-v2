@@ -27,27 +27,48 @@ class RiskCorrelationEngine:
 
         # 1. Missing/Weak CSP + Insecure Cookie Flags -> Amplified Client-Side Session Risk
         csp_ids = _ids_matching(("WEB-HDR-CSP-MISSING", "WEB-CSP-WEAK-"))
-        cookie_ids = _ids_matching(("WEB-COOKIE-FLAGS-",))
+        cookie_findings = [f for f in findings if f.finding_id.startswith("WEB-COOKIE-FLAGS-")]
+        cookie_ids = [f.finding_id for f in cookie_findings]
         if csp_ids and cookie_ids:
             combo = csp_ids + cookie_ids
             _link(combo)
+            infra_cookies = ("routeid", "__cf_bm", "awsalb", "bigip")
+            only_infra_samesite = all(
+                any(ic in f.affected_component.lower() for ic in infra_cookies)
+                and "httponly" not in f.title.lower()
+                for f in cookie_findings
+            )
             correlations.append(
                 RiskCorrelation(
                     correlation_id="CORR-01-CSP-COOKIE",
-                    title="Kombinasi CSP Lemah/Absen + Cookie Tanpa HttpOnly/SameSite Memperbesar Risiko Sesi",
+                    title=(
+                        "Kombinasi CSP Absen + Cookie Infrastruktur Tanpa SameSite (Perlu Audit Cookie Sesi)"
+                        if only_infra_samesite
+                        else "Kombinasi CSP Lemah/Absen + Cookie Tanpa HttpOnly/SameSite Memperbesar Risiko Sesi"
+                    ),
                     related_finding_ids=combo,
-                    trust_boundary="Browser DOM <-> Session Cookie Storage",
-                    relationship_status="PROVEN",
-                    combined_severity=Severity.HIGH,
+                    trust_boundary="Browser DOM <-> Cookie Storage",
+                    relationship_status="EVIDENCE_CORRELATED" if only_infra_samesite else "PROVEN",
+                    combined_severity=Severity.MEDIUM if only_infra_samesite else Severity.HIGH,
                     amplification_explanation=(
-                        "Tanpa CSP yang kuat untuk menahan eksekusi skrip tidak sah DAN tanpa atribut HttpOnly/SameSite "
-                        "pada cookie, kegagalan sanitasi input di satu halaman dapat berdampak langsung pada keamanan sesi pengguna."
+                        "Cookie yang terdeteksi kurang `SameSite` adalah cookie routing load balancer (sudah memakai HttpOnly & Secure), "
+                        "bukan cookie sesi tanpa HttpOnly. Namun ketiadaan CSP tetap memperlemah pertahanan browser dan seluruh cookie sesi "
+                        "aplikasi tetap wajib diaudit kebijakan `SameSite`-nya."
+                        if only_infra_samesite
+                        else (
+                            "Tanpa CSP yang kuat untuk menahan eksekusi skrip tidak sah DAN tanpa atribut HttpOnly/SameSite "
+                            "pada cookie, kegagalan sanitasi input di satu halaman dapat berdampak langsung pada keamanan sesi pengguna."
+                        )
                     ),
                     compensating_controls=[
-                        "Output encoding kontekstual di framework frontend (React/Vue/Jinja autoescape)",
+                        "Output encoding kontekstual di framework frontend (auto-escaping)",
                         "Short-lived session tokens dengan rotasi & deteksi anomali sesi di backend",
                     ],
-                    mitigation_priority="P1 — Terapkan atribut cookie HttpOnly; Secure; SameSite segera, lalu perketat CSP.",
+                    mitigation_priority=(
+                        "P2 — Lengkapi SameSite pada cookie routing, audit kebijakan SameSite cookie sesi, lalu terapkan CSP."
+                        if only_infra_samesite
+                        else "P1 — Terapkan atribut cookie HttpOnly; Secure; SameSite segera, lalu perketat CSP."
+                    ),
                 )
             )
 

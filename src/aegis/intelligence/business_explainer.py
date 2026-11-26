@@ -56,12 +56,21 @@ class BusinessOwnerExplanationEngine:
             )
 
         if fid.startswith("DNS-DMARC-"):
+            is_missing = "missing" in f.sanitized_evidence.lower() or "tidak ditemukan" in f.title.lower()
             return BusinessExplanation(
-                plain_summary="Aturan pengaman email domain (DMARC) saat ini baru berada di mode 'hanya melihat' (belum menolak email palsu).",
-                everyday_analogy="Seperti memasang CCTV di pintu toko yang hanya merekam orang mencurigakan, tetapi pintu belum dikunci dan satpam belum diperintahkan menahan penyusup.",
+                plain_summary=(
+                    "Domain Anda belum memiliki aturan pengaman email (DMARC) sama sekali untuk memberi tahu penerima cara menangani email palsu."
+                    if is_missing
+                    else "Aturan pengaman email domain (DMARC) saat ini baru berada di mode 'hanya melihat' (belum menolak email palsu)."
+                ),
+                everyday_analogy=(
+                    "Seperti toko tanpa aturan pemeriksaan identitas sama sekali di pintu masuk — siapa pun bisa mengaku sebagai kurir resmi perusahaan."
+                    if is_missing
+                    else "Seperti memasang CCTV di pintu toko yang hanya merekam orang mencurigakan, tetapi pintu belum dikunci dan satpam belum diperintahkan menahan penyusup."
+                ),
                 why_dangerous="Jika ada penipu mengirim email tagihan palsu memakai nama domain Anda, sistem email pelanggan belum diberi instruksi untuk memblokirnya.",
                 what_could_happen="Pelanggan atau mitra bisa tertipu email phishing yang terlihat sangat mirip dengan email resmi perusahaan Anda.",
-                developer_action="Setelah daftar SPF dirapikan menjadi 1 baris dan tanda tangan email (DKIM) dipastikan aktif, naikkan aturan DMARC ke mode karantina (`p=quarantine`) lalu tolak (`p=reject`).",
+                developer_action="Bila domain tidak dipakai mengirim email, pasang `v=spf1 -all` dan DMARC `p=reject`; bila dipakai mengirim email, rapikan SPF + DKIM lalu naikkan DMARC ke `p=quarantine` dan `p=reject`.",
                 urgency_label=urg,
                 how_to_know_fixed="Pengecekan ulang DNS pada `_dmarc` menampilkan status `p=quarantine` atau `p=reject`.",
                 glossary_terms={"DMARC": BUSINESS_GLOSSARY["DMARC"], "DKIM": BUSINESS_GLOSSARY["DKIM"]},

@@ -423,3 +423,48 @@ def test_host_ai_parallel_bridge_merges_overlay_and_passes_qa(tmp_path: Path) ->
     finally:
         server.shutdown()
         server.server_close()
+
+
+def test_antibot_challenge_response_is_never_misclassified_as_origin_findings(tmp_path: Path) -> None:
+    class _ChallengeHandler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self) -> None:  # noqa: N802
+            self.send_response(403)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Server", "cloudflare")
+            self.send_header("cf-mitigated", "challenge")
+            self.send_header(
+                "Content-Security-Policy",
+                "default-src 'none'; script-src 'unsafe-eval' https://challenges.cloudflare.com",
+            )
+            self.send_header("Set-Cookie", "custom_laravel_sess=raw_secret_blob_123456; Path=/; HttpOnly; Secure")
+            self.end_headers()
+            self.wfile.write(b"<html><title>Just a moment...</title></html>")
+
+        def log_message(self, format: str, *args: object) -> None:  # noqa: A002
+            return
+
+    registry = RegistryStore(Path.cwd())
+    guardian = AuthorizationScopeGuardian(
+        registry=registry,
+        audit_log_path=tmp_path / "audit.jsonl",
+        kill_switch_path=tmp_path / "KILL_SWITCH",
+    )
+    server = socketserver.TCPServer(("127.0.0.1", 0), _ChallengeHandler)
+    port = server.server_address[1]
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        profile, findings = DeepWebsiteAnalyzer(guardian).analyze_url(
+            f"http://127.0.0.1:{port}/",
+            sandbox_localhost_only=True,
+            check_aux_files=False,
+        )
+        # MUST NOT report Cloudflare challenge CSP ('unsafe-eval') as target app vulnerability!
+        assert not any(f.finding_id == "WEB-CSP-WEAK-DIRECTIVES" for f in findings)
+        assert any(ts.tool_name == "passive_http_get" and ts.status == "BLOCKED_CHALLENGE" for ts in profile.tool_statuses)
+        # Structural Set-Cookie redaction MUST mask even custom non-standard cookie names!
+        assert "raw_secret_blob_123456" not in profile.headers_observed.get("set-cookie", "")
+        assert "custom_laravel_sess=[REDACTED:COOKIE_VALUE]" in profile.headers_observed.get("set-cookie", "")
+    finally:
+        server.shutdown()
+        server.server_close()
