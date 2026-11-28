@@ -443,11 +443,13 @@ def analyze(
     source_path: Annotated[Path | None, typer.Option("--source", help="Opsional direktori source code lokal (Mode D).")] = None,
     openapi: Annotated[Path | None, typer.Option("--openapi", help="Opsional file OpenAPI/Swagger (Mode D).")] = None,
     contract_path: Annotated[Path | None, typer.Option("--contract", help="Opsional file AuthorizationContract (Mode C/D).")] = None,
+    active: Annotated[bool, typer.Option("--active", help="Jalankan Mode C verifikasi aktif non-destruktif (WAJIB --contract sah).")] = False,
+    llm_enhance: Annotated[bool, typer.Option("--llm-enhance", help="Aktifkan penalaran arsitektur via router LLM terotorisasi (privacy-gated).")] = False,
     no_dns: Annotated[bool, typer.Option("--no-dns", help="Lewati kueri DNS publik.")] = False,
     no_ct: Annotated[bool, typer.Option("--no-ct", help="Lewati kueri Certificate Transparency (crt.sh).")] = False,
     output_dir: Annotated[Path, typer.Option("--output-dir", "-o")] = Path("reports"),
 ) -> None:
-    """Analisis website mendalam otomatis (Mode A Passive Intel + Mode B Deep Website + V4 Threat/Correlation + Dual Reports)."""
+    """Analisis website mendalam otomatis (Mode A/B + opsional Mode C/D terotorisasi + V8 Adaptive Strategies & 3-Report System)."""
     orch = AegisOrchestrator()
     contract = None
     if contract_path:
@@ -463,6 +465,8 @@ def analyze(
         output_dir=output_dir,
         query_dns=not no_dns,
         query_ct=not no_ct,
+        request_active_testing=active,
+        enable_llm_reasoning=llm_enhance,
         include_pdf=pdf,
         dual_reports=True,
         sandbox_localhost_only=is_local,
@@ -523,7 +527,7 @@ def apply_ai_overlay(
         Panel.fit(
             f"Engagement     : [bold]{res['engagement_id']}[/bold]\n"
             f"Kursi AI Aktif : [cyan]{', '.join(res['active_host_ai_seats'])}[/cyan] (HOST_AI_PARALLEL)\n"
-            f"Temuan Diperkaya: [bold]{res['enriched_findings_count']}[/bold] | Lessons Stored: {res['lessons_stored']}\n"
+            f"Temuan Diperkaya: [bold]{res['enriched_findings_count']}[/bold] | Lessons Stored: {res['lessons_stored']} | Strategi Didistilasi: {len(res.get('distilled_strategies') or [])}\n"
             f"QA Review Gate : {qa_lbl} ({qa.get('checks_run', 10)} checks, {len(qa.get('issues', []))} isu)\n"
             f"3-Report Diperbarui:\n{json.dumps(display_files, indent=2)}",
             title="AEGIS V5 Host-AI Parallel Takeover Selesai",
@@ -661,6 +665,59 @@ def eval_agents() -> None:
             c.efficiency_status,
         )
     console.print(tbl)
+
+
+@app.command("learn-strategy")
+def learn_strategy(
+    strategy_id: Annotated[str, typer.Option("--id", help="ID strategi baru (kosongkan untuk melihat daftar strategi aktif).")] = "",
+    prefix: Annotated[str, typer.Option("--prefix", help="Prefix finding_id pemicu (mis. WEB-HDR-, DNS-SPF-).")] = "WEB-HDR-",
+    stack: Annotated[str, typer.Option("--stack", help="Token stack dipisah koma (mis. vercel,caddy).")] = "",
+    guidance: Annotated[str, typer.Option("--guidance", help="Panduan konfigurasi defensif (mendukung {header_key}, {header_value}, {domain}).")] = "",
+) -> None:
+    """Kelola & tambahkan strategi adaptif terverifikasi (melalui OWASP ASI06 LearningIntegrityEngine) ke SQLite `strategy` layer."""
+    from aegis.memory.integrity import LearningIntegrityEngine
+    from aegis.models import AdaptiveStrategyRule, EpistemicStatus, MemoryWriteDecision
+
+    orch = AegisOrchestrator()
+    if not strategy_id:
+        strats = orch.memory.load_verified_strategies()
+        tbl = Table(title=f"AEGIS V8 Verified Adaptive Strategies ({len(strats)})")
+        tbl.add_column("Strategy ID", style="bold cyan")
+        tbl.add_column("Prefix")
+        tbl.add_column("Stack Tokens")
+        tbl.add_column("Guidance")
+        for s in strats:
+            tbl.add_row(s.strategy_id, s.trigger_finding_prefix, ", ".join(s.trigger_stack_tokens) or "-", s.recommended_guidance[:80])
+        console.print(tbl)
+        return
+
+    if not guidance.strip():
+        console.print("[red]Parameter --guidance wajib diisi saat menyimpan strategi baru.[/red]")
+        raise typer.Exit(code=1)
+
+    chk = LearningIntegrityEngine(orch.memory).ingest(
+        layer="semantic",
+        topic=f"operator_strategy:{strategy_id}",
+        content=guidance,
+        source="operator:cli_verified",
+        proposed_status=EpistemicStatus.VERIFIED_FACT,
+        verified_by="operator_cli",
+    )
+    if chk.decision != MemoryWriteDecision.ACCEPT:
+        console.print(f"[red]Ditolak oleh LearningIntegrityEngine ({chk.decision.value}):[/red] {'; '.join(chk.reasons)}")
+        raise typer.Exit(code=1)
+
+    tokens = [t.strip().lower() for t in stack.split(",") if t.strip()]
+    rule = AdaptiveStrategyRule(
+        strategy_id=strategy_id.strip(),
+        trigger_finding_prefix=prefix.strip(),
+        trigger_stack_tokens=tokens,
+        recommended_guidance=guidance.strip(),
+        rationale="Strategi adaptif terverifikasi operator melalui LearningIntegrityEngine.",
+        verified_by="operator_cli",
+    )
+    orch.memory.store_verified_strategy(rule)
+    console.print(f"[green]Strategi terverifikasi `{rule.strategy_id}` tersimpan ke layer `strategy` SQLite.[/green]")
 
 
 @app.command("memory-integrity")

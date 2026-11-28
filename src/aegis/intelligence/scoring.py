@@ -195,6 +195,54 @@ FINDING_CVSS_VECTORS: dict[str, tuple[str, str]] = {
         "CVSS:3.1/AV:N/AC:H/PR:L/UI:N/S:U/C:N/I:L/A:N",
         "AV:N/AC:H/PR:L (bergantung pada binding DTO backend), I:L.",
     ),
+    "SAST-PY-SQLI-": (
+        "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:L",
+        "AV:N/AC:L (query SQL dinamis berbasis string), C:H/I:H/A:L.",
+    ),
+    "SAST-PY-UNSAFE-DESER-": (
+        "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:H",
+        "AV:N/AC:H (bergantung pada ketercapaian input tak tepercaya ke pickle/yaml.load), C:H/I:H/A:H.",
+    ),
+    "SAST-PY-ROUTE-NO-AUTHZ-": (
+        "CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:L/I:H/A:N",
+        "AV:N/AC:L/PR:L (endpoint mutasi berparameter ID tanpa guard AuthN/AuthZ eksplisit), C:L/I:H.",
+    ),
+    "SAST-JS-DOM-XSS-": (
+        "CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:C/C:L/I:L/A:N",
+        "AV:N/AC:L/UI:R/S:C (potensi eksekusi skrip di browser jika input tidak disanitasi), C:L/I:L.",
+    ),
+    "SAST-JS-CHILD-EXEC-": (
+        "CVSS:3.1/AV:N/AC:H/PR:L/UI:N/S:U/C:H/I:H/A:H",
+        "AV:N/AC:H/PR:L (interpolasi perintah shell Node.js), C:H/I:H/A:H.",
+    ),
+    "SAST-JS-DYNAMIC-EVAL-": (
+        "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:H",
+        "AV:N/AC:H (eksekusi kode dinamis eval/Function), C:H/I:H/A:H.",
+    ),
+    "SAST-JS-ROUTE-NO-AUTHZ-": (
+        "CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:L/I:H/A:N",
+        "AV:N/AC:L/PR:L (route mutasi Express berparameter ID tanpa middleware auth), C:L/I:H.",
+    ),
+    "ACTIVE-CORS-ORIGIN-REFLECTION": (
+        "CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:U/C:H/I:L/A:N",
+        "AV:N/AC:L/UI:R (Mode C mengonfirmasi refleksi Origin arbitrer pada respons HTTP), C:H/I:L.",
+    ),
+    "ACTIVE-HTTP-TRACE-ENABLED": (
+        "CVSS:3.1/AV:N/AC:H/PR:N/UI:R/S:U/C:L/I:N/A:N",
+        "AV:N/AC:H/UI:R (metode TRACE aktif di respons OPTIONS), C:L.",
+    ),
+    "ACTIVE-SENSITIVE-EXPOSURE-": (
+        "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N",
+        "AV:N/AC:L/PR:N (Mode C mengonfirmasi eksposur berkas/endpoint sensitif langsung via HTTP 200), C:H.",
+    ),
+    "ACTIVE-CACHE-SENSITIVE-ROUTE": (
+        "CVSS:3.1/AV:N/AC:H/PR:N/UI:R/S:U/C:L/I:N/A:N",
+        "AV:N/AC:H/UI:R (rute sensitif tanpa Cache-Control: no-store pada perangkat bersama), C:L.",
+    ),
+    "ACTIVE-UNAUTH-RESTRICTED-": (
+        "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:L/A:N",
+        "AV:N/AC:L/PR:N (Mode C mengonfirmasi akses HTTP 200 tanpa token pada rute terbatas), C:H/I:L.",
+    ),
 }
 
 
@@ -224,11 +272,11 @@ def calibrate_finding_scoring(finding: AegisFinding) -> AegisFinding:
         updates["cvss_rationale"] = "Temuan bersifat INFORMATIONAL (best practice / defense-in-depth); tidak diberi skor CVSS."
 
     # 2. Transparent Confidence Calibration Formula (no arbitrary magic numbers)
-    if finding.finding_id.startswith(("WEB-HDR-", "WEB-CSP-", "WEB-COOKIE-", "WEB-HTTP-", "WEB-INFO-", "WEB-CORS-", "DNS-", "TLS-", "WEB-HYGIENE-", "WEB-SUPPLYCHAIN-", "WEB-MIXED-", "WEB-AUTH-FORM-")):
+    if finding.finding_id.startswith(("WEB-HDR-", "WEB-CSP-", "WEB-COOKIE-", "WEB-HTTP-", "WEB-INFO-", "WEB-CORS-", "DNS-", "TLS-", "WEB-HYGIENE-", "WEB-SUPPLYCHAIN-", "WEB-MIXED-", "WEB-AUTH-FORM-", "ACTIVE-")):
         ev_type = "DIRECT_PROTOCOL_OR_DOM_OBSERVATION"
         base_score = 0.90
         fp_penalty = 0.02
-    elif finding.finding_id.startswith(("SAST-SEC-", "SAST-PY-", "BANDIT-", "SARIF-GITLEAKS", "PIPAUDIT-")):
+    elif finding.finding_id.startswith(("SAST-SEC-", "SAST-PY-", "SAST-JS-", "BANDIT-", "SARIF-GITLEAKS", "PIPAUDIT-")):
         ev_type = "DIRECT_STATIC_AST_OR_ADVISORY_MATCH"
         base_score = 0.88
         fp_penalty = 0.04 if finding.validation_status == FindingStatus.POTENTIAL else 0.02

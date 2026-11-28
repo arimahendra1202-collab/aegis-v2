@@ -66,9 +66,13 @@ def build_security_coverage_matrix(
         ),
         SecurityCoverageItem(
             domain="5. Authorization (RBAC / BOLA / IDOR)",
-            status="PARTIALLY_ASSESSED" if (has_openapi_spec or has_mode_d) else "CANNOT_ASSESS_EXTERNALLY",
-            method_used="OpenAPI / Mode D review" if (has_openapi_spec or has_mode_d) else "Tidak dapat diuji secara pasif",
-            evidence_or_reason="Memerlukan minimal 2 peran akun uji atau kode middleware otorisasi backend.",
+            status="ASSESSED" if (has_mode_c and has_mode_d) else ("PARTIALLY_ASSESSED" if (has_openapi_spec or has_mode_d or has_mode_c) else "CANNOT_ASSESS_EXTERNALLY"),
+            method_used=(
+                "Mode C Active Restricted-Route Probe + Mode D Route AuthZ/IDOR AST Review"
+                if (has_mode_c and has_mode_d)
+                else ("Mode C Active Route Probe / Mode D Route AuthZ AST & OpenAPI" if (has_openapi_spec or has_mode_d or has_mode_c) else "Tidak dapat diuji secara pasif")
+            ),
+            evidence_or_reason="Mode D memeriksa guard AuthN/AuthZ pada handler rute mutasi Python/JS-TS & OpenAPI; Mode C menguji akses tanpa token pada rute terbatas terotorisasi.",
             required_for_full_audit="Source code backend / security rules (Mode D) & akun uji multi-peran di staging (Mode C).",
         ),
         SecurityCoverageItem(
@@ -98,16 +102,24 @@ def build_security_coverage_matrix(
         ),
         SecurityCoverageItem(
             domain="9. API Security",
-            status="ASSESSED" if has_openapi_spec else ("PARTIALLY_ASSESSED" if has_mode_b else "NOT_ASSESSED"),
-            method_used="OpenAPI Security Linter" if has_openapi_spec else "Deteksi pasif CORS & tautan API docs",
-            evidence_or_reason="Kontrak API penuh belum diperiksa kecuali file OpenAPI/Swagger atau kode API routes disediakan.",
-            required_for_full_audit="File `openapi.yaml`/`swagger.json` atau source code API routes (Mode D).",
+            status="ASSESSED" if (has_openapi_spec or has_mode_c) else ("PARTIALLY_ASSESSED" if (has_mode_b or has_mode_d) else "NOT_ASSESSED"),
+            method_used=(
+                "Mode C Active CORS/OPTIONS/Endpoint Probes + OpenAPI/Mode D Route SAST"
+                if has_mode_c
+                else ("OpenAPI Security Linter & Mode D Route SAST" if (has_openapi_spec or has_mode_d) else "Deteksi pasif CORS & tautan API docs")
+            ),
+            evidence_or_reason=(
+                "CORS origin reflection, metode HTTP, dan eksposur kontrak API diverifikasi aktif dalam ruang lingkup Mode C."
+                if has_mode_c
+                else "Kontrak API penuh belum diperiksa kecuali file OpenAPI/Swagger, Mode C terotorisasi, atau kode API routes disediakan."
+            ),
+            required_for_full_audit="File `openapi.yaml`/`swagger.json`, source code API routes (Mode D), atau Mode C terotorisasi.",
         ),
         SecurityCoverageItem(
             domain="10. Database Access Control (termasuk Firestore/Storage Rules)",
             status="PARTIALLY_ASSESSED" if has_mode_d else "CANNOT_ASSESS_EXTERNALLY",
-            method_used="Mode D Source/Config Review" if has_mode_d else "Tidak dapat diverifikasi dari luar secara pasif",
-            evidence_or_reason="Aturan akses database (`firestore.rules`, SQL query parameterization, IAM DB) berada di sisi internal.",
+            method_used="Mode D AST SQLi & Unsafe Deserialization Review" if has_mode_d else "Tidak dapat diverifikasi dari luar secara pasif",
+            evidence_or_reason="Mode D memeriksa SQL injection dinamis (`execute(f'...')`) & deserialisasi tak aman; aturan akses DB/Firestore/IAM internal memerlukan tinjauan rules lengkap.",
             required_for_full_audit="Akses repositori (`firestore.rules`, `storage.rules`, kode query backend) pada Mode D.",
         ),
         SecurityCoverageItem(

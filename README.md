@@ -1,9 +1,9 @@
-# PROJECT AEGIS V7
-**Adaptive Intelligence, 8-Layer Verified Continuous Learning, OWASP ASI06 Memory Integrity & Defensive Security Platform**
+# PROJECT AEGIS V8
+**Full 16-Agent Adaptive Intelligence, OWASP ASI06 Semantic Integrity, Auto-Strategy Distillation, Mode C Active Verification & Deep Mode D SAST Platform**
 
 > **RESEARCH FIRST · DISCOVER FIRST · REUSE FIRST · ADAPT FIRST · BUILD LAST RESORT · CONTINUOUSLY LEARN**
 
-AEGIS V7 (`v0.7.0`) adalah platform intelijen dan audit keamanan defensif multi-agent dengan filosofi **reuse-first**, **hemat resource** (dioptimalkan untuk Windows 11, 15,4 GB RAM, tanpa GPU diskret), **execution-layer Scope Guardian yang selalu aktif**, memori jangka panjang 8 lapis dengan pertahanan OWASP ASI06 (`LearningIntegrityEngine`), strategi adaptif lintas-sesi terverifikasi, anti-recurring error 8 langkah (Red→Green→No-Regression), evaluasi kognitif 16 agent, dan laboratorium benchmark held-out independen.
+AEGIS V8 (`v0.8.0`) adalah platform intelijen dan audit keamanan defensif multi-agent dengan filosofi **reuse-first**, **hemat resource** (Windows 11, 15,4 GB RAM, tanpa GPU diskret), **16 agent fungsional aktif (0 underutilized/overlap)**, **execution-layer Scope Guardian yang selalu aktif**, memori jangka panjang 8 lapis dengan deteksi kontradiksi polaritas lintas-topik & pertahanan OWASP ASI06, distilasi strategi adaptif otomatis dari sesi Host-AI, Mode C verifikasi aktif non-destruktif terotorisasi kontrak, serta Mode D SAST mendalam (Python SQLi/Deserialization/IDOR & JS/TS/React/Express).
 
 ---
 
@@ -51,11 +51,15 @@ AEGIS V7 (`v0.7.0`) adalah platform intelijen dan audit keamanan defensif multi-
 # 1. Sinkronisasi environment virtual Python 3.11 (ringan, tanpa Docker)
 uv sync --python 3.11
 
-# 2. Analisis Website Mendalam Otomatis (AEGIS V5: Mode A + Mode B + CVSS v3.1 + 3-Report System + 10-Check QA Gate)
+# 2. Analisis Website Mendalam Otomatis (Mode A + Mode B; tambahkan --contract roe.yaml --active untuk Mode C terotorisasi atau --llm-enhance untuk hybrid LLM privacy-gated)
 uv run aegis analyze https://domain-anda.id --pdf
+uv run aegis analyze https://staging-klien.id --contract data/client_roe.yaml --active --pdf
 
-# 2b. Host-AI Parallel Takeover (Antigravity 4 subagent paralel mengisi kursi reasoning AEGIS + QA Gate + regenerasi 3-Report PDF)
+# 2b. Host-AI Parallel Takeover (otomatis mendistilasi strategi terverifikasi ke SQLite saat QA Gate lulus!)
 uv run aegis apply-ai-overlay reports/aegis_report_intel-domain-anda-id.json data/host_ai_overlay.json --pdf
+
+# 2c. Kelola strategi adaptif terverifikasi secara langsung
+uv run aegis learn-strategy
 
 # 3. Interaksi natural language (otomatis memilih Mode A + Mode B saat diberi URL)
 uv run aegis ask "Analisis website https://domain-anda.id secara mendalam dan buat laporan klien"

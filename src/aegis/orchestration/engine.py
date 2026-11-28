@@ -26,6 +26,7 @@ from aegis.governance.scope_guardian import AuthorizationScopeGuardian, ScopeVio
 from aegis.intelligence.consensus import MultiAgentConsensusEngine
 from aegis.intelligence.coverage import build_security_coverage_matrix
 from aegis.intelligence.patch_validator import PatchValidationEngine
+from aegis.intelligence.reasoning_engine import HybridReasoningEngine
 from aegis.intelligence.regression_gen import AutoRegressionTestSynthesizer
 from aegis.intelligence.report_qa import ReportQualityAssuranceGate
 from aegis.memory.retention import ClientRetentionManager
@@ -167,6 +168,8 @@ class AegisOrchestrator:
         query_ct: bool = True,
         check_aux_files: bool = True,
         request_active_testing: bool = False,
+        restricted_paths: list[str] | None = None,
+        enable_llm_reasoning: bool = False,
         online_threat_intel: bool = False,
         use_external_scanners: bool = False,
         include_pdf: bool = False,
@@ -198,11 +201,12 @@ class AegisOrchestrator:
         ]
 
         # Non-blocking evaluation for Mode C (Active Testing)
+        allow_mode_c = False
         if request_active_testing:
             c_dec, c_def = self.guardian.evaluate_non_blocking(
                 target=norm_url,
                 method="active_scan",
-                capability_id="cap.audit.passive_http_headers",
+                capability_id="cap.audit.authorized_active_probe",
                 mode=OperationMode.MODE_C_AUTHORIZED_ACTIVE,
                 contract=eff_contract,
                 sandbox_localhost_only=sandbox_localhost_only,
@@ -210,6 +214,7 @@ class AegisOrchestrator:
             if not c_dec.allowed and c_def is not None:
                 deferred_actions.append(c_def)
             elif c_dec.allowed:
+                allow_mode_c = True
                 modes_used.append(OperationMode.MODE_C_AUTHORIZED_ACTIVE.value)
         else:
             # Always record clearly why Mode C wasn't run so client knows what's NOT ASSESSED
@@ -266,6 +271,10 @@ class AegisOrchestrator:
         }
         if eff_contract is not None:
             audit_payload["contract"] = eff_contract.model_dump(mode="json")
+        if allow_mode_c and eff_contract is not None:
+            audit_payload["run_authorized_active"] = True
+            if restricted_paths:
+                audit_payload["restricted_paths"] = list(restricted_paths)
         if allow_mode_d and source_path is not None:
             audit_payload["source_path"] = str(source_path.resolve())
         if allow_mode_d and openapi_path is not None:
@@ -317,6 +326,26 @@ class AegisOrchestrator:
                 }
             )
 
+        # V8 Core DAG Planning via MasterOrchestratorAgent (no longer skipped in website pipeline!)
+        plan_res = self.run_agent(
+            "master_orchestrator",
+            AgentTask(
+                task_id=f"plan-{eng_id}",
+                goal=f"Orchestrate website intelligence for {norm_url}",
+                engagement_id=eng_id,
+                payload={
+                    "target_url": norm_url,
+                    "modes_requested": modes_used,
+                    "has_contract": eff_contract is not None,
+                    "has_source_access": allow_mode_d,
+                    "request_active_testing": request_active_testing,
+                },
+            ),
+        )
+        _rec_tel(plan_res)
+        if plan_res.reflection:
+            reflections.append(plan_res.reflection)
+
         for res in stage_results:
             _rec_tel(res)
             raw_findings.extend(res.findings)
@@ -324,6 +353,31 @@ class AegisOrchestrator:
                 website_profile = res.data["website_profile"]
             if res.reflection:
                 reflections.append(res.reflection)
+
+        # V8 Multi-Layer Context & Standards Corroboration via AutonomousResearchAgent
+        tech_names = [
+            str(t.get("name", ""))
+            for t in ((website_profile or {}).get("tech_stack") or [])
+            if isinstance(t, dict)
+        ]
+        cwe_list = sorted({str(f.cwe_id) for f in raw_findings if f.cwe_id})
+        research_query = " ".join(tech_names[:4] + cwe_list[:4]) or "csp hsts spf cookie"
+        research_res = self.run_agent(
+            "autonomous_research",
+            AgentTask(
+                task_id=f"research-{eng_id}",
+                goal=f"Corroborate memory & OWASP/RFC standards for {domain}",
+                engagement_id=eng_id,
+                payload={
+                    "query": research_query,
+                    "tech_stack": tech_names,
+                    "cwe_ids": cwe_list,
+                },
+            ),
+        )
+        _rec_tel(research_res)
+        if research_res.reflection:
+            reflections.append(research_res.reflection)
 
         # V5 Intelligence Pipeline: Validation -> Root Cause + STRIDE + Correlation + CVSS ->
         # Context-Aware Remediation + Threat Chain + 8-Q Defense Mapping + Business Explainer ->
@@ -378,6 +432,12 @@ class AegisOrchestrator:
             findings=rem_res.findings,
             profile=profile_obj,
             threats=threat_objs,
+        )
+        reasoning_brief = HybridReasoningEngine(self.router).synthesize_architectural_brief(
+            findings=consensus_findings,
+            profile=profile_obj,
+            data_policy=eff_contract.data_handling if eff_contract else None,
+            enable_llm=enable_llm_reasoning,
         )
         coverage_matrix = build_security_coverage_matrix(
             profile=profile_obj,
@@ -435,6 +495,9 @@ class AegisOrchestrator:
             "correlations": rca_res.data.get("correlations", []),
             "remediation_roadmap": rem_res.data.get("remediation_roadmap", []),
             "applied_strategy_ids": rem_res.data.get("applied_strategy_ids", []),
+            "orchestration_plan": plan_res.data,
+            "research_brief": research_res.data,
+            "reasoning_brief": reasoning_brief,
             "coverage_matrix": [c.model_dump(mode="json") for c in coverage_matrix],
             "consensus_report": consensus_report.model_dump(mode="json"),
             "qa_result": rep_res.data.get("qa_result"),

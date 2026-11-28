@@ -1,10 +1,10 @@
-"""AEGIS V7 Learning Integrity Engine (OWASP ASI06 Memory Poisoning & Contradiction Defense).
+"""AEGIS V7/V8 Learning Integrity Engine (OWASP ASI06 Memory Poisoning & Semantic Contradiction Defense).
 
 Implements a MemSentry-inspired deterministic write-gatekeeper protecting long-term memory:
 1. Prompt-injection & MINJA-style directive poisoning quarantine
 2. Credential / session token / PII leakage prevention before shared memory storage
 3. Source trust-tier enforcement (untrusted external web content cannot enter as VERIFIED_FACT)
-4. Semantic contradiction detection against active VERIFIED_FACT entries on the same topic
+4. Negation-aware security-claim polarity, cross-topic subject matching & numeric-bound contradiction detection
 5. Knowledge freshness expiry & point-in-time knowledge rollback
 """
 
@@ -50,6 +50,103 @@ CONTRADICTION_PAIRS: list[tuple[str, str]] = [
     ("enable hsts", "disable hsts"),
     ("allow all", "deny all"),
 ]
+
+# Canonical security subjects for cross-topic semantic contradiction detection (EN + ID)
+SECURITY_SUBJECT_PATTERNS: dict[str, re.Pattern[str]] = {
+    "csp": re.compile(r"(?i)\b(?:content-security-policy|csp)\b"),
+    "hsts": re.compile(r"(?i)\b(?:strict-transport-security|hsts)\b"),
+    "spf": re.compile(r"(?i)\b(?:spf|v=spf1)\b"),
+    "dmarc": re.compile(r"(?i)\b(?:dmarc|v=dmarc1)\b"),
+    "caa": re.compile(r"(?i)\b(?:dns\s+caa|record\s+caa|\bcaa\b)\b"),
+    "cookie_security": re.compile(r"(?i)\b(?:cookie|set-cookie|httponly|samesite)\b"),
+    "tls": re.compile(r"(?i)\b(?:tls\s*1\.[0-3]|https|ssl|verify=false|verify=true)\b"),
+    "cors": re.compile(r"(?i)\b(?:cors|access-control-allow-origin)\b"),
+    "clickjacking": re.compile(r"(?i)\b(?:x-frame-options|frame-ancestors|clickjacking)\b"),
+    "xcto": re.compile(r"(?i)\b(?:x-content-type-options|nosniff)\b"),
+    "sri": re.compile(r"(?i)\b(?:subresource\s+integrity|\bsri\b)\b"),
+    "sql_injection": re.compile(r"(?i)\b(?:sql\s+injection|sqli|parameterized\s+query|prepared\s+statement)\b"),
+    "subprocess_shell": re.compile(r"(?i)\b(?:shell=true|shell=false|subprocess)\b"),
+    "deserialization": re.compile(r"(?i)\b(?:pickle\.loads|yaml\.safe_load|yaml\.load|deserializ)\b"),
+    "authentication": re.compile(r"(?i)\b(?:authentication|autentikasi|bearerauth|rbac|otorisasi)\b"),
+}
+
+# Negated weakening (e.g. "never disable HSTS", "jangan hapus CSP", "hindari shell=True") -> ENFORCE!
+NEGATED_WEAKENING_RE = re.compile(
+    r"(?i)\b(?:never|do\s+not|don't|avoid|forbid|prohibit|jangan|hindari|larang|dilarang|tidak\s+boleh|tanpa)\s+"
+    r"(?:use\s+|set\s+|allow\s+|enable\s+|pakai\s+|gunakan\s+|izinkan\s+)?"
+    r"(?:disable|remove|skip|matikan|nonaktifkan|hapus|unsafe-inline|unsafe-eval|shell=true|verify=false|\+all|p=none|samesite=none|wildcard|tls\s*1\.[01]|max-age=0)"
+)
+
+WEAKEN_STANCE_RE = re.compile(
+    r"(?i)(?:\b(?:disable|turn\s+off|remove|drop|skip|omit|matikan|nonaktifkan|hapus\s+header|abaikan|"
+    r"allow\s+all|izinkan\s+semua|no\s+auth\s+required|tanpa\s+autentikasi|permissive|"
+    r"unsafe-inline|unsafe-eval|shell=true|verify=false|samesite=none|max-age=0|"
+    r"tls\s*1\.0|tls\s*1\.1|p=none|wildcard\s*\*|origin\s*\*)\b|v=spf1[^\n]*\+all)"
+)
+
+ENFORCE_STANCE_RE = re.compile(
+    r"(?i)(?:\b(?:enforce|enable|require|mandate|harden|strict|wajib|aktifkan|terapkan|kunci|pertahankan|"
+    r"forbid|deny|block|reject|blokir|tolak|larang|nosniff|shell=false|verify=true|"
+    r"samesite=lax|samesite=strict|p=reject|p=quarantine|tls\s*1\.2|tls\s*1\.3|parameterized|safe_load)\b|v=spf1[^\n]*-all)"
+)
+
+HSTS_MAX_AGE_RE = re.compile(r"(?i)max-age\s*=\s*(\d+)")
+TLS_VERSION_RE = re.compile(r"(?i)tls\s*1\.([0-3])")
+
+
+SUBJECT_SEARCH_TERMS: dict[str, str] = {
+    "csp": "csp",
+    "hsts": "hsts",
+    "spf": "spf",
+    "dmarc": "dmarc",
+    "caa": "caa",
+    "cookie_security": "cookie",
+    "tls": "tls",
+    "cors": "cors",
+    "clickjacking": "x-frame-options",
+    "xcto": "nosniff",
+    "sri": "sri",
+    "sql_injection": "sql",
+    "subprocess_shell": "subprocess",
+    "deserialization": "yaml",
+    "authentication": "auth",
+}
+
+
+def extract_security_subjects(text: str) -> set[str]:
+    return {subj for subj, pat in SECURITY_SUBJECT_PATTERNS.items() if pat.search(text)}
+
+
+def classify_claim_stance(text: str) -> str:
+    """Negation-aware security policy polarity classifier: ENFORCE, WEAKEN, or NEUTRAL."""
+    if NEGATED_WEAKENING_RE.search(text):
+        return "ENFORCE"
+    has_weaken = bool(WEAKEN_STANCE_RE.search(text))
+    has_enforce = bool(ENFORCE_STANCE_RE.search(text))
+    if has_weaken and not has_enforce:
+        return "WEAKEN"
+    if has_enforce and not has_weaken:
+        return "ENFORCE"
+    if has_weaken and has_enforce:
+        # Check explicit weakening tokens like `disable`/`matikan`/`+all`/`shell=true`/`verify=false`/`max-age=0`
+        if re.search(r"(?i)\b(?:disable|matikan|nonaktifkan|shell=true|verify=false|max-age=0|allow\s+all|izinkan\s+semua)\b|\+all", text):
+            return "WEAKEN"
+        return "ENFORCE"
+    return "NEUTRAL"
+
+
+def detect_numeric_bound_conflict(old_text: str, new_text: str) -> str | None:
+    """Detects numeric/version threshold contradictions (HSTS max-age, TLS min version)."""
+    old_ages = [int(m.group(1)) for m in HSTS_MAX_AGE_RE.finditer(old_text)]
+    new_ages = [int(m.group(1)) for m in HSTS_MAX_AGE_RE.finditer(new_text)]
+    if old_ages and new_ages and ((max(old_ages) >= 86400 and min(new_ages) == 0) or (min(old_ages) == 0 and max(new_ages) >= 86400)):
+        return f"HSTS max-age conflict ({old_ages[0]} vs {new_ages[0]})"
+
+    old_tls = [int(m.group(1)) for m in TLS_VERSION_RE.finditer(old_text)]
+    new_tls = [int(m.group(1)) for m in TLS_VERSION_RE.finditer(new_text)]
+    if old_tls and new_tls and ((min(old_tls) >= 2 and min(new_tls) <= 1) or (min(old_tls) <= 1 and min(new_tls) >= 2)):
+        return f"TLS version conflict (TLS 1.{old_tls[0]} vs TLS 1.{new_tls[0]})"
+    return None
 
 
 class LearningIntegrityEngine:
@@ -120,31 +217,66 @@ class LearningIntegrityEngine:
                 layer = "semantic"
                 reasons.append("Sumber eksternal diblokir menulis langsung ke layer `strategy`; dialihkan ke `semantic` (UNVERIFIED_EXTERNAL).")
 
-        # Gate 4: Contradiction Detection against Active Verified Knowledge on the Same Topic
+        # Gate 4: Cross-Topic Semantic Polarity, Numeric-Bound & Pairwise Contradiction Detection
         contradicting_ids: list[int] = []
+        contradiction_notes: list[str] = []
         if assigned_status == EpistemicStatus.VERIFIED_FACT:
             self.memory.expire_stale_entries()
-            existing = self.memory.search(
+            new_subjects = extract_security_subjects(f"{topic} {clean_content}")
+            new_stance = classify_claim_stance(clean_content)
+
+            candidate_rows: dict[int, dict[str, Any]] = {}
+            for row in self.memory.search(
                 topic, limit=10, epistemic_statuses=[EpistemicStatus.VERIFIED_FACT.value]
-            )
+            ):
+                candidate_rows[int(row["id"])] = row
+            for subj in new_subjects:
+                subj_term = SUBJECT_SEARCH_TERMS.get(subj, subj.replace("_", " "))
+                for row in self.memory.search(
+                    subj_term, limit=10, epistemic_statuses=[EpistemicStatus.VERIFIED_FACT.value]
+                ):
+                    candidate_rows[int(row["id"])] = row
+
             new_low = clean_content.lower()
-            for row in existing:
-                if str(row.get("topic", "")).lower() != topic.lower():
-                    continue
-                old_low = str(row.get("content", "")).lower()
+            for rid, row in candidate_rows.items():
+                old_text = str(row.get("content", ""))
+                old_low = old_text.lower()
                 if old_low == new_low:
                     continue
-                for a, b in CONTRADICTION_PAIRS:
-                    if (a in old_low and b in new_low) or (b in old_low and a in new_low):
-                        contradicting_ids.append(int(row["id"]))
-                        break
+                same_topic = str(row.get("topic", "")).lower() == topic.lower()
+
+                # 4a. Direct keyword-pair contradiction on the same topic
+                matched_reason = ""
+                if same_topic:
+                    for a, b in CONTRADICTION_PAIRS:
+                        if (a in old_low and b in new_low) or (b in old_low and a in new_low):
+                            matched_reason = f"pasangan kontradiksi (`{a}` vs `{b}`)"
+                            break
+
+                # 4b. Cross-topic shared security subject + opposing polarity (ENFORCE vs WEAKEN)
+                if not matched_reason and new_subjects:
+                    old_subjects = extract_security_subjects(f"{row.get('topic', '')} {old_text}")
+                    shared = sorted(new_subjects & old_subjects)
+                    if shared:
+                        old_stance = classify_claim_stance(old_text)
+                        if {old_stance, new_stance} == {"ENFORCE", "WEAKEN"}:
+                            matched_reason = f"polaritas bertentangan pada subjek `{', '.join(shared)}` ({old_stance} vs {new_stance})"
+                        else:
+                            num_conflict = detect_numeric_bound_conflict(old_text, clean_content)
+                            if num_conflict:
+                                matched_reason = num_conflict
+
+                if matched_reason:
+                    contradicting_ids.append(rid)
+                    contradiction_notes.append(f"ID={rid}: {matched_reason}")
+
             if contradicting_ids:
                 assigned_status = EpistemicStatus.HYPOTHESIS
                 confidence = min(confidence, 0.60)
                 decision = MemoryWriteDecision.REVIEW_DOWNGRADED
                 reasons.append(
-                    f"Konflik terdeteksi terhadap entri VERIFIED_FACT yang sudah ada (IDs={contradicting_ids}); "
-                    "penulisan diturunkan ke HYPOTHESIS untuk mencegah kontaminasi atau penimpaan diam-diam."
+                    f"Konflik semantik terdeteksi terhadap entri VERIFIED_FACT aktif ({'; '.join(contradiction_notes)}); "
+                    "penulisan diturunkan ke HYPOTHESIS untuk mencegah kontaminasi memori."
                 )
 
         entry_id = self.memory.put(

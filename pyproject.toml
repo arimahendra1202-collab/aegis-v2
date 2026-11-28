@@ -4,8 +4,8 @@ build-backend = "hatchling.build"
 
 [project]
 name = "aegis-v2"
-version = "0.7.0"
-description = "AEGIS V7 — Adaptive Intelligence, 8-Layer Verified Continuous Learning, OWASP ASI06 Memory Integrity & Held-Out Benchmark Platform"
+version = "0.8.0"
+description = "AEGIS V8 — Full 16-Agent Adaptive Intelligence, Cross-Topic Contradiction Defense, Auto-Strategy Distillation, Mode C Active & Deep Mode D SAST Platform"
 readme = "README.md"
 requires-python = ">=3.11,<3.14"
 license = { text = "MIT" }

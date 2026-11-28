@@ -867,8 +867,9 @@ Ringkasan: **{r.agents_high_value} HIGH_VALUE**, **{r.agents_specialized_on_dema
 |---|---|---|---|---|---|---|---|
 {agent_rows}
 
-> **Catatan Kejujuran Rekayasa (V7):**  
-> - Bukti peningkatan kecerdasan adaptif di atas dicapai secara deterministik lintas cold-restart pada Tier 0 (`0 token`, `$0.00`) menggunakan strategi terverifikasi (`AdaptiveStrategyRule`) yang dipulihkan dari SQLite `strategy` layer — bukan hardcoding domain.  
-> - Keterbatasan tersisa yang diakui secara jujur: (1) Tanpa LLM lokal/eksternal atau Host-AI Overlay aktif, generalisasi hanya berlaku pada kelas strategi terstruktur (belum penalaran open-ended terhadap arsitektur aplikasi arbitrer), (2) 4 agent (`master_orchestrator`, `autonomous_research`, `repository_adaptation`, `tool_builder`) teridentifikasi `UNDERUTILIZED_OVERLAP` dan direkomendasikan untuk dikonsolidasikan atau diperdalam alih-alih menambah jumlah agent baru.
+> **Catatan Kejujuran Rekayasa (V8):**  
+> - Bukti peningkatan kecerdasan adaptif di atas dicapai secara deterministik lintas cold-restart pada Tier 0 (`0 token`, `$0.00`) menggunakan strategi terverifikasi (`AdaptiveStrategyRule`) yang dipulihkan dari SQLite `strategy` layer — bukan hardcoding domain — dan kini dapat didistilasi otomatis dari setiap sesi Host-AI yang lolos QA Gate (`AutoStrategyDistiller`).  
+> - Seluruh 16 agent kini menghasilkan artefak fungsional terverifikasi (**{r.agents_high_value} `HIGH_VALUE`**, **{r.agents_specialized_on_demand} `SPECIALIZED_ON_DEMAND`**, **{r.agents_underutilized_overlap} `UNDERUTILIZED_OVERLAP`**).  
+> - Batas legal/keamanan non-negosiabel yang tetap dipertahankan: pemeriksaan Mode C aktif (`AuthorizedActiveAuditor`) dan Mode D mendalam (`LocalSastAuditor` SQLi/Deser/IDOR/JS-TS) hanya berjalan saat kontrak tertulis atau akses source code sah diberikan; pemanggilan LLM eksternal (`--llm-enhance`) diblokir secara default pada data `RESTRICTED`/tanpa izin eksplisit.
 """
         (self.root_dir / "BENCHMARK_REPORT.md").write_text(md, encoding="utf-8")

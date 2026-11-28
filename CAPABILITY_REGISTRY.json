@@ -730,6 +730,48 @@
       "last_verification_date": "2026-11-26",
       "integration_status": "ACTIVE",
       "rollback_procedure": "Jalankan `aegis benchmark` (kalibrasi V4/V6) jika ingin perbandingan baseline lama."
+    },
+    {
+      "capability_id": "cap.audit.authorized_active_probe",
+      "name": "Mode C Authorized Non-Destructive Active Verification Auditor",
+      "description": "Pemeriksaan aktif non-destruktif terotorisasi kontrak (CORS origin reflection, metode HTTP OPTIONS/TRACE, eksposur .env/.git/actuator/openapi.json anti-soft-200, Cache-Control rute sensitif, & verifikasi akses tanpa token pada rute terbatas).",
+      "source": "internal_v8_mode_c",
+      "repository_url": "local://src/aegis/auditors/authorized_active.py",
+      "version": "0.8.0",
+      "commit": "local",
+      "license": "MIT",
+      "dependencies": ["httpx>=0.28.1"],
+      "permissions": ["audit_passive_web"],
+      "input_schema": {"type": "object", "required": ["target_url", "contract"]},
+      "output_schema": {"type": "object", "required": ["checks_run", "findings"]},
+      "installation_requirements": "Built-in Python 3.11 + AuthorizationContract Mode C sah.",
+      "security_review_status": "PASSED_SCOPE_GUARDIAN_AND_SANDBOX_TESTS",
+      "benchmark_results": {"unauthorized_false_allows": 0},
+      "known_limitations": ["Diblokir keras oleh Scope Guardian tanpa AuthorizationContract yang mengizinkan metode active_scan pada host eksplisit."],
+      "last_verification_date": "2026-11-29",
+      "integration_status": "ACTIVE",
+      "rollback_procedure": "Jangan sertakan flag --active atau set status kapabilitas ini ke DEPRECATED."
+    },
+    {
+      "capability_id": "cap.intel.hybrid_reasoning_distiller",
+      "name": "Auto-Strategy Distiller & Privacy-Gated Hybrid LLM Reasoning Engine",
+      "description": "Mendistilasi otomatis strategi remediasi terverifikasi dari Host-AI Overlay yang lolos 14-Check QA Gate ke memori SQLite (via LearningIntegrityEngine) dan menjembatani penalaran LLM privacy-gated opsional (--llm-enhance).",
+      "source": "internal_v8_reasoning",
+      "repository_url": "local://src/aegis/intelligence/reasoning_engine.py",
+      "version": "0.8.0",
+      "commit": "local",
+      "license": "MIT",
+      "dependencies": [],
+      "permissions": ["read_memory", "write_memory_lessons"],
+      "input_schema": {"type": "object", "required": ["findings"]},
+      "output_schema": {"type": "object", "required": ["used_llm", "architectural_brief"]},
+      "installation_requirements": "Built-in pure Python 3.11; endpoint LLM lokal/eksternal bersifat opsional dan privacy-gated.",
+      "security_review_status": "PASSED_DISTILLATION_AND_PRIVACY_TESTS",
+      "benchmark_results": {"host_ai_to_tier0_distillation": true},
+      "known_limitations": ["Panggilan LLM eksternal diblokir default kecuali DataHandlingPolicy.allow_external_llm=True dan bukan data RESTRICTED."],
+      "last_verification_date": "2026-11-29",
+      "integration_status": "ACTIVE",
+      "rollback_procedure": "Nonaktifkan --llm-enhance atau hapus panggilan AutoStrategyDistiller di host_bridge.py."
     }
   ]
 }

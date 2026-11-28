@@ -339,9 +339,11 @@ def test_16_agent_cognitive_evaluator_and_v7_heldout_benchmark_lab() -> None:
     qualities = {c.agent_id: c.decision_quality_score for c in cards}
     assert statuses["scope_guardian"] == "HIGH_VALUE"
     assert statuses["remediation"] == "HIGH_VALUE"
-    assert statuses["master_orchestrator"] == "UNDERUTILIZED_OVERLAP"
+    assert statuses["master_orchestrator"] == "HIGH_VALUE"
+    assert statuses["autonomous_research"] == "HIGH_VALUE"
+    assert sum(1 for c in cards if c.efficiency_status == "UNDERUTILIZED_OVERLAP") == 0
     # Regression guard for LL-011: AGPL-3.0 MUST be quarantined by repository_adaptation (not matched as GPL!)
-    assert qualities["repository_adaptation"] > 0.0
+    assert qualities["repository_adaptation"] >= 0.90
 
     lab_report = V7IndependentBenchmarkLab(Path.cwd()).run(update_markdown=False)
     assert lab_report.clean_file_false_positives == 0

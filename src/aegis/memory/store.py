@@ -213,17 +213,17 @@ class AegisMemoryStore:
             row["name"]
             for row in conn.execute("PRAGMA table_info(memory_entries)").fetchall()
         }
-        additions = {
-            "epistemic_status": "TEXT NOT NULL DEFAULT 'VERIFIED_FACT'",
-            "provenance": "TEXT NOT NULL DEFAULT ''",
-            "evidence_hash": "TEXT NOT NULL DEFAULT ''",
-            "verified_by": "TEXT NOT NULL DEFAULT ''",
-            "context_json": "TEXT NOT NULL DEFAULT '{}'",
-            "expires_at": "TEXT NOT NULL DEFAULT ''",
+        migration_ddl = {
+            "epistemic_status": "ALTER TABLE memory_entries ADD COLUMN epistemic_status TEXT NOT NULL DEFAULT 'VERIFIED_FACT'",
+            "provenance": "ALTER TABLE memory_entries ADD COLUMN provenance TEXT NOT NULL DEFAULT ''",
+            "evidence_hash": "ALTER TABLE memory_entries ADD COLUMN evidence_hash TEXT NOT NULL DEFAULT ''",
+            "verified_by": "ALTER TABLE memory_entries ADD COLUMN verified_by TEXT NOT NULL DEFAULT ''",
+            "context_json": "ALTER TABLE memory_entries ADD COLUMN context_json TEXT NOT NULL DEFAULT '{}'",
+            "expires_at": "ALTER TABLE memory_entries ADD COLUMN expires_at TEXT NOT NULL DEFAULT ''",
         }
-        for col, ddl in additions.items():
+        for col, stmt in migration_ddl.items():
             if col not in cols:
-                conn.execute(f"ALTER TABLE memory_entries ADD COLUMN {col} {ddl}")
+                conn.execute(stmt)
 
         # Upgrade legacy 5-layer CHECK constraint to full 8-layer cognitive memory
         if ddl_sql and "'strategy'" not in ddl_sql:

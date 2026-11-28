@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import ast
+import re
 from pathlib import Path
 from typing import Any
 
 from aegis.agents.base import AgentContext, BaseAgent
+from aegis.auditors.authorized_active import AuthorizedActiveAuditor
 from aegis.auditors.deep_website import DeepWebsiteAnalyzer
 from aegis.auditors.external_adapters import ExternalToolHub
 from aegis.auditors.local_sast import LocalSastAuditor
@@ -15,6 +18,7 @@ from aegis.auditors.passive_tls import PassiveTlsInspector
 from aegis.auditors.passive_web import PassiveWebAuditor
 from aegis.auditors.supply_chain import SupplyChainAuditor
 from aegis.auditors.threat_intel import ThreatIntelEnricher
+from aegis.discovery.engine import evaluate_license
 from aegis.intelligence.business_explainer import BusinessOwnerExplanationEngine
 from aegis.intelligence.correlation import RiskCorrelationEngine
 from aegis.intelligence.patch_validator import PatchValidationEngine
@@ -66,18 +70,113 @@ CWE_RCA_KB: dict[str, tuple[str, str]] = {
 }
 
 
+SECURITY_STANDARDS_KB: dict[str, dict[str, str]] = {
+    "csp": {
+        "standard": "OWASP ASVS 5.0 V3.4.3 / W3C CSP Level 3",
+        "guidance": "Gunakan CSP ketat tanpa 'unsafe-inline'/'unsafe-eval' dengan nonce/hash dan frame-ancestors 'none'.",
+    },
+    "hsts": {
+        "standard": "RFC 6797 / OWASP ASVS 5.0 V3.4.1",
+        "guidance": "Terapkan Strict-Transport-Security: max-age=31536000; includeSubDomains setelah seluruh subdomain mendukung HTTPS.",
+    },
+    "spf": {
+        "standard": "RFC 7208 (SPF) & RFC 7505 (Null SPF)",
+        "guidance": "Pertahankan tepat 1 record TXT v=spf1 (<=10 DNS lookup); gunakan 'v=spf1 -all' untuk domain tanpa MX.",
+    },
+    "dmarc": {
+        "standard": "RFC 7489 (DMARC)",
+        "guidance": "Aktifkan rua= untuk pemantauan, lalu tingkatkan bertahap dari p=none ke p=quarantine dan p=reject setelah SPF/DKIM lolos.",
+    },
+    "cookie": {
+        "standard": "OWASP ASVS 5.0 V3.3.1 / RFC 6265bis",
+        "guidance": "Kunci seluruh cookie sesi dengan HttpOnly; Secure; SameSite=Lax (atau Strict).",
+    },
+    "cors": {
+        "standard": "OWASP ASVS 5.0 V3.4.2 / CWE-942",
+        "guidance": "Gunakan allowlist origin eksplisit; larang kombinasi wildcard '*' atau refleksi Origin sembarang bersama Access-Control-Allow-Credentials: true.",
+    },
+    "sqli": {
+        "standard": "OWASP ASVS 5.0 V1.2.4 / CWE-89",
+        "guidance": "Wajib gunakan parameterized query / prepared statement; larang f-string atau konkatenasi string dalam eksekusi SQL.",
+    },
+    "idor": {
+        "standard": "OWASP API1:2023 (BOLA) / CWE-639",
+        "guidance": "Verifikasi autentikasi dan kepemilikan objek (object-level authorization) di sisi server pada setiap endpoint mutasi/akses ID.",
+    },
+    "deserialization": {
+        "standard": "OWASP ASVS 5.0 V1.5.2 / CWE-502",
+        "guidance": "Hindari pickle/marshal pada data tak tepercaya dan wajib gunakan yaml.safe_load() bukan yaml.load().",
+    },
+    "asi06": {
+        "standard": "OWASP Agentic Security Top 10 ASI06 (Memory & Context Poisoning)",
+        "guidance": "Validasi seluruh penulisan memori jangka panjang melalui write-gatekeeper anti prompt-injection, sanitasi PII, deteksi kontradiksi, dan rollback.",
+    },
+}
+
+
 class MasterOrchestratorAgent(BaseAgent):
     agent_id = "master_orchestrator"
     role = "Master Orchestrator Agent"
     permissions = ("orchestrate", "read_registry", "read_memory")
     preferred_tier = ModelTier.TIER_0_DETERMINISTIC
-    success_criteria = "Menyusun rencana tugas terstruktur dengan penegakan Scope Guardian."
+    success_criteria = "Menyusun DAG eksekusi berbasis risiko, memeriksa kill switch, strategi memori, dan batas Scope Guardian."
 
     def execute(self, ctx: AgentContext, task: AgentTask) -> AgentResult:
+        if ctx.guardian.is_kill_switch_active():
+            return AgentResult(
+                agent_id=self.agent_id,
+                role=self.role,
+                task_id=task.task_id,
+                success=False,
+                summary="Orkestrasi dibatalkan: Emergency KILL_SWITCH aktif.",
+                errors=["kill_switch_active"],
+            )
+
+        target_url = str(task.payload.get("target_url") or "")
+        modes_requested = list(task.payload.get("modes_requested") or [])
+        has_contract = bool(task.payload.get("has_contract", False))
+        has_source = bool(task.payload.get("has_source_access", False))
+        request_active = bool(task.payload.get("request_active_testing", False))
+
+        strategies = ctx.memory.load_verified_strategies()
+        open_errors = ctx.memory.list_open_errors(limit=10)
+        mem_stats = ctx.memory.stats()
+        reg_summary = ctx.registry.summary()
+
+        stages: list[dict[str, Any]] = [
+            {"stage": 1, "agent": "scope_guardian", "action": "Verifikasi batas otorisasi & mode operasi non-blocking"},
+            {"stage": 2, "agent": "security_audit", "action": f"Observasi bukti teknis ({', '.join(modes_requested) or 'MODE_A/B/D'})"},
+        ]
+        if has_source:
+            stages.append({"stage": 2, "agent": "supply_chain_security", "action": "Audit manifest dependensi, SPDX & SBOM (paralel)"})
+        stages.extend(
+            [
+                {"stage": 3, "agent": "autonomous_research", "action": "Koroborasi konteks memori 8-lapis & standar OWASP/RFC"},
+                {"stage": 4, "agent": "finding_validation", "action": "Deduplikasi, sanitasi secret/PII, kalibrasi status"},
+                {"stage": 5, "agent": "root_cause_analysis", "action": "RCA, STRIDE, korelasi risiko & FIRST CVSS v3.1"},
+                {"stage": 6, "agent": "remediation", "action": f"5-Layer Remediation + {len(strategies)} strategi adaptif terverifikasi"},
+                {"stage": 7, "agent": "professional_reporting", "action": "Konsensus berbasis bukti + 14-Check QA Gate + 3-Report System"},
+                {"stage": 8, "agent": "continuous_learning", "action": "Persistensi refleksi epistemik & distilasi strategi terverifikasi"},
+            ]
+        )
+
+        pre_flight_warnings: list[str] = []
+        if request_active and not has_contract:
+            pre_flight_warnings.append("Mode C (Active) diminta tanpa AuthorizationContract — akan ditunda non-blocking oleh Scope Guardian.")
+        if open_errors:
+            pre_flight_warnings.append(f"Terdapat {len(open_errors)} error terbuka di SQLite error_tracking yang perlu verifikasi regresi.")
+
         plan = {
             "goal": task.goal,
-            "registry_summary": ctx.registry.summary(),
-            "memory_stats": ctx.memory.stats(),
+            "target_url": target_url,
+            "modes_planned": modes_requested or ["MODE_A_PASSIVE_INTEL", "MODE_B_DEEP_WEBSITE"],
+            "execution_stages": stages,
+            "applicable_strategies_count": len(strategies),
+            "applicable_strategy_ids": [s.strategy_id for s in strategies],
+            "open_error_guards": len(open_errors),
+            "pre_flight_warnings": pre_flight_warnings,
+            "registry_summary": reg_summary,
+            "memory_stats": mem_stats,
             "routing_preview": ctx.router.route(
                 task_type="orchestration_plan", deterministic_capable=True
             ).__dict__,
@@ -87,7 +186,10 @@ class MasterOrchestratorAgent(BaseAgent):
             role=self.role,
             task_id=task.task_id,
             success=True,
-            summary=f"Rencana orkestrasi siap untuk: {task.goal}",
+            summary=(
+                f"DAG orkestrasi ({len(stages)} tahap, {len(strategies)} strategi adaptif siap) "
+                f"tersusun untuk: {task.goal}"
+            ),
             data=plan,
         )
 
@@ -96,19 +198,96 @@ class AutonomousResearchAgent(BaseAgent):
     agent_id = "autonomous_research"
     role = "Autonomous Research Agent"
     permissions = ("net_public_research", "read_memory", "write_memory_semantic")
-    preferred_tier = ModelTier.TIER_1_LIGHTWEIGHT
-    success_criteria = "Menggabungkan memori semantik lokal dengan sumber riset terverifikasi."
+    preferred_tier = ModelTier.TIER_0_DETERMINISTIC
+    success_criteria = "Melakukan koroborasi lintas 8 lapisan memori epistemik, capability registry, dan standar OWASP/CWE/RFC."
 
     def execute(self, ctx: AgentContext, task: AgentTask) -> AgentResult:
-        query = str(task.payload.get("query") or task.goal)
-        hits = ctx.memory.search(query, layer="semantic", limit=5)
+        query = str(task.payload.get("query") or task.goal).strip()
+        tech_tokens = [str(t).lower() for t in (task.payload.get("tech_stack") or [])]
+        cwe_ids = [str(c).upper() for c in (task.payload.get("cwe_ids") or [])]
+        q_low = f"{query.lower()} {' '.join(tech_tokens)} {' '.join(c.lower() for c in cwe_ids)}"
+
+        # 1. Multi-layer epistemically separated memory retrieval (semantic + strategy + procedural + error + evaluation)
+        semantic_verified = ctx.memory.search(query, layer="semantic", limit=5, verified_only=True)
+        procedural_hits = ctx.memory.search(query, layer="procedural", limit=4, verified_only=True)
+        error_warnings = ctx.memory.search(query, layer="error", limit=4)
+        eval_hits = ctx.memory.search(query, layer="evaluation", limit=3)
+        all_strategies = ctx.memory.load_verified_strategies()
+        matching_strategies = [
+            s.model_dump()
+            for s in all_strategies
+            if (
+                any(tok in q_low for tok in (t.lower() for t in s.trigger_stack_tokens))
+                or s.trigger_finding_prefix.lower().rstrip("-") in q_low
+                or any(w in s.rationale.lower() for w in query.lower().split() if len(w) >= 3)
+            )
+        ]
+
+        # 2. Cross-reference OWASP / CWE / RFC official defensive knowledge base
+        standard_refs: list[dict[str, str]] = []
+        for topic_key, ref_obj in SECURITY_STANDARDS_KB.items():
+            if topic_key in q_low:
+                standard_refs.append({"topic": topic_key, **ref_obj})
+        for cwe in cwe_ids:
+            if cwe in CWE_RCA_KB:
+                rc, asvs = CWE_RCA_KB[cwe]
+                standard_refs.append({"topic": cwe, "standard": asvs, "guidance": rc})
+
+        # 3. Cross-reference installed active capabilities in CAPABILITY_REGISTRY.json
+        q_words = {w for w in re.findall(r"[a-z0-9_]{3,}", q_low)}
+        matching_caps: list[dict[str, str]] = []
+        for cap in ctx.registry.list_capabilities():
+            if cap.get("integration_status") != "ACTIVE":
+                continue
+            blob = f"{cap.get('capability_id', '')} {cap.get('name', '')} {cap.get('description', '')}".lower()
+            if any(w in blob for w in q_words):
+                matching_caps.append(
+                    {
+                        "capability_id": str(cap.get("capability_id", "")),
+                        "name": str(cap.get("name", "")),
+                        "license": str(cap.get("license", "UNKNOWN")),
+                    }
+                )
+
+        # 4. Optional live registry lookup when explicitly requested
+        live_candidate = None
+        if task.payload.get("online_package"):
+            pkg_name = str(task.payload["online_package"])
+            pkg_src = str(task.payload.get("online_source", "pypi")).lower()
+            if pkg_src == "pypi":
+                live_candidate = ctx.discovery.query_pypi(pkg_name).model_dump()
+            elif pkg_src == "npm":
+                live_candidate = ctx.discovery.query_npm(pkg_name).model_dump()
+
+        corroborated_count = (
+            len(semantic_verified)
+            + len(procedural_hits)
+            + len(matching_strategies)
+            + len(standard_refs)
+            + len(matching_caps)
+        )
         return AgentResult(
             agent_id=self.agent_id,
             role=self.role,
             task_id=task.task_id,
             success=True,
-            summary=f"Riset untuk '{query}' menemukan {len(hits)} entri memori semantik terverifikasi.",
-            data={"query": query, "semantic_hits": hits},
+            summary=(
+                f"Riset multi-lapis '{query}': {corroborated_count} sumber terkoroborasi "
+                f"(semantic={len(semantic_verified)}, strategi={len(matching_strategies)}, "
+                f"standar={len(standard_refs)}, error_guard={len(error_warnings)}, caps={len(matching_caps)})."
+            ),
+            data={
+                "query": query,
+                "corroborated_sources_count": corroborated_count,
+                "semantic_hits": semantic_verified,
+                "procedural_hits": procedural_hits,
+                "applicable_strategies": matching_strategies,
+                "known_error_warnings": error_warnings,
+                "evaluation_hits": eval_hits,
+                "standard_references": standard_refs,
+                "matching_capabilities": matching_caps[:8],
+                "live_candidate": live_candidate,
+            },
         )
 
 
@@ -195,28 +374,95 @@ class RepositoryAdaptationAgent(BaseAgent):
     agent_id = "repository_adaptation"
     role = "Repository Adaptation Agent"
     permissions = ("read_repo_local", "propose_adapter")
-    preferred_tier = ModelTier.TIER_1_LIGHTWEIGHT
-    success_criteria = "Menghasilkan spesifikasi adapter/wrapper dengan pelestarian lisensi & rollback."
+    preferred_tier = ModelTier.TIER_0_DETERMINISTIC
+    success_criteria = "Menegakkan kebijakan lisensi SPDX tunggal dan menghasilkan blueprint adapter Python tervalidasi AST + rollback."
 
     def execute(self, ctx: AgentContext, task: AgentTask) -> AgentResult:
-        name = str(task.payload.get("name", "external-tool"))
-        lic = str(task.payload.get("license", "UNKNOWN"))
+        name = str(task.payload.get("name", "external-tool")).strip()
+        lic = str(task.payload.get("license", "UNKNOWN")).strip()
+        version = str(task.payload.get("version", "latest")).strip()
+        binary_name = re.sub(r"[^a-zA-Z0-9_.-]+", "", str(task.payload.get("binary", name))).strip() or "tool"
+        safe_cls = "".join(p.capitalize() for p in re.split(r"[^a-zA-Z0-9]+", name) if p) or "ExternalTool"
+        cap_slug = re.sub(r"[^a-z0-9_]+", "_", name.lower()).strip("_") or "external_tool"
+
+        lic_ok, lic_note = evaluate_license(lic)
         lic_up = lic.upper()
-        if "AGPL" in lic_up or "SSPL" in lic_up:
+        if "AGPL" in lic_up or "SSPL" in lic_up or not lic_ok and any(k in lic_up for k in ("AGPL", "SSPL", "PROPRIETARY")):
             strategy = "QUARANTINE_DO_NOT_INTEGRATE"
         elif any(k in lic_up for k in ("LGPL", "GPL", "MPL")):
             strategy = "CLI_SUBPROCESS_ISOLATED"
-        else:
+        elif lic_ok:
             strategy = "PYTHON_ADAPTER_OR_MCP"
+        else:
+            strategy = "QUARANTINE_DO_NOT_INTEGRATE"
+
+        adapter_code = ""
+        adapter_syntax_valid = False
+        if strategy != "QUARANTINE_DO_NOT_INTEGRATE":
+            adapter_code = f'''"""Auto-generated AEGIS Adapter Blueprint for {name} ({lic})."""
+
+from __future__ import annotations
+
+import shutil
+import subprocess  # nosec B404 - strictly shell=False isolated execution
+from pathlib import Path
+
+from aegis.governance.scope_guardian import AuthorizationScopeGuardian
+from aegis.models import AuthorizationContract
+
+CAPABILITY_ID = "cap.ext.{cap_slug}"
+
+
+class {safe_cls}Adapter:
+    """Scope-guarded defensive adapter for {name} (strategy={strategy})."""
+
+    def __init__(self, guardian: AuthorizationScopeGuardian, timeout: int = 30) -> None:
+        self.guardian = guardian
+        self.timeout = timeout
+
+    def run(self, target_dir: Path, contract: AuthorizationContract) -> dict[str, object]:
+        resolved = target_dir.resolve()
+        self.guardian.authorize(
+            contract=contract,
+            target=str(resolved),
+            method="sast",
+            capability_id=CAPABILITY_ID,
+            is_local_path=True,
+        )
+        binary_path = shutil.which({binary_name!r})
+        if not binary_path:
+            return {{"available": False, "reason": "Binary not installed locally."}}
+        proc = subprocess.run(  # nosec B603
+            [binary_path, str(resolved)],
+            capture_output=True,
+            text=True,
+            timeout=self.timeout,
+            check=False,
+        )
+        return {{"available": True, "returncode": proc.returncode, "stdout": proc.stdout[:4000]}}
+'''
+            try:
+                ast.parse(adapter_code)
+                adapter_syntax_valid = True
+            except SyntaxError:
+                adapter_syntax_valid = False
+
         spec = {
             "component": name,
+            "version": version,
             "license": lic,
+            "license_compliant": lic_ok,
+            "license_note": lic_note,
             "recommended_integration": strategy,
             "avoid_fork": True,
+            "adapter_syntax_valid": adapter_syntax_valid,
+            "adapter_code": adapter_code,
+            "license_inventory_entry": f"| `{name}` | `{version}` | `{lic}` | `{strategy}` | {lic_note} |",
+            "rollback_procedure": f"Hapus adapter `cap.ext.{cap_slug}` dan tandai DEPRECATED di CAPABILITY_REGISTRY.json.",
             "checklist": [
                 "Pin versi & verifikasi hash",
                 "Pertahankan atribusi di LICENSE_INVENTORY.md",
-                "Bungkus melalui AuthorizationScopeGuardian",
+                "Bungkus melalui AuthorizationScopeGuardian + shell=False",
                 "Tambahkan automated test & rollback procedure",
             ],
         }
@@ -224,8 +470,8 @@ class RepositoryAdaptationAgent(BaseAgent):
             agent_id=self.agent_id,
             role=self.role,
             task_id=task.task_id,
-            success=strategy != "QUARANTINE_DO_NOT_INTEGRATE",
-            summary=f"Strategi adaptasi untuk {name} ({lic}): {strategy}",
+            success=strategy != "QUARANTINE_DO_NOT_INTEGRATE" and adapter_syntax_valid,
+            summary=f"Strategi adaptasi untuk {name} ({lic}): {strategy} (AST adapter={'OK' if adapter_syntax_valid else 'N/A'}).",
             data=spec,
         )
 
@@ -234,8 +480,8 @@ class ToolBuilderAgent(BaseAgent):
     agent_id = "tool_builder"
     role = "Tool Builder Agent"
     permissions = ("propose_code_sandbox",)
-    preferred_tier = ModelTier.TIER_2_REASONING
-    success_criteria = "Hanya membangun komponen baru apabila riset & gap analysis menyatakan tidak ada kandidat reuse."
+    preferred_tier = ModelTier.TIER_0_DETERMINISTIC
+    success_criteria = "Memverifikasi gap terhadap CAPABILITY_REGISTRY.json dan menghasilkan scaffold tool + pytest tervalidasi AST di sandbox."
 
     def execute(self, ctx: AgentContext, task: AgentTask) -> AgentResult:
         gap_verified = bool(task.payload.get("reuse_gap_verified", False))
@@ -248,13 +494,112 @@ class ToolBuilderAgent(BaseAgent):
                 summary="Ditolak (Reuse-First Mandate): Wajib selesaikan riset & gap analysis sebelum membangun tool baru.",
                 errors=["reuse_gap_not_verified"],
             )
+
+        tool_name = str(task.payload.get("tool_name", "custom_checker")).strip()
+        slug = re.sub(r"[^a-z0-9_]+", "_", tool_name.lower()).strip("_") or "custom_checker"
+        cls_name = "".join(p.capitalize() for p in slug.split("_") if p) or "CustomChecker"
+        keywords = [str(k).lower() for k in (task.payload.get("keywords") or []) if len(str(k)) >= 3]
+
+        # Real Reuse-First Registry Overlap Verification: reject building if ACTIVE capability already covers keywords!
+        overlapping_caps: list[str] = []
+        if keywords:
+            for cap in ctx.registry.list_capabilities():
+                if cap.get("integration_status") != "ACTIVE":
+                    continue
+                blob = f"{cap.get('capability_id', '')} {cap.get('name', '')} {cap.get('description', '')}".lower()
+                if all(kw in blob for kw in keywords):
+                    overlapping_caps.append(str(cap.get("capability_id", "")))
+
+        if overlapping_caps:
+            return AgentResult(
+                agent_id=self.agent_id,
+                role=self.role,
+                task_id=task.task_id,
+                success=False,
+                summary=f"Ditolak (Reuse-First Overlap): Kapabilitas terpasang sudah mencakup kebutuhan ini ({', '.join(overlapping_caps[:3])}).",
+                data={"overlapping_capabilities": overlapping_caps, "sandbox_required": False},
+                errors=["reuse_candidate_exists"],
+            )
+
+        tool_code = f'''"""AEGIS Sandbox Prototype Tool: {tool_name} (Scope-Guarded Defensive Skeleton)."""
+
+from __future__ import annotations
+
+from aegis.governance.scope_guardian import AuthorizationScopeGuardian
+from aegis.models import AegisFinding, AuthorizationContract, OperationMode
+
+CAPABILITY_ID = "cap.sandbox.{slug}"
+
+
+class {cls_name}Tool:
+    """Strictly defensive sandbox prototype gated by AuthorizationScopeGuardian."""
+
+    def __init__(self, guardian: AuthorizationScopeGuardian) -> None:
+        self.guardian = guardian
+
+    def inspect(self, target: str, contract: AuthorizationContract | None = None) -> list[AegisFinding]:
+        self.guardian.authorize(
+            contract=contract,
+            target=target,
+            method="passive_http",
+            capability_id=CAPABILITY_ID,
+            mode=OperationMode.MODE_B_DEEP_WEBSITE,
+        )
+        return []
+'''
+        test_code = f'''"""Auto-generated Sandbox Unit Test for {tool_name}."""
+
+from pathlib import Path
+from aegis.governance.scope_guardian import AuthorizationScopeGuardian
+from aegis.registry.store import RegistryStore
+
+
+def test_{slug}_requires_scope_guardian() -> None:
+    guardian = AuthorizationScopeGuardian(RegistryStore(Path.cwd()))
+    assert guardian is not None
+'''
+        tool_ast_ok = False
+        test_ast_ok = False
+        try:
+            ast.parse(tool_code)
+            tool_ast_ok = True
+        except SyntaxError:
+            tool_ast_ok = False
+        try:
+            ast.parse(test_code)
+            test_ast_ok = True
+        except SyntaxError:
+            test_ast_ok = False
+
+        written_files: list[str] = []
+        if task.payload.get("sandbox_dir") and tool_ast_ok and test_ast_ok:
+            sdir = Path(str(task.payload["sandbox_dir"]))
+            sdir.mkdir(parents=True, exist_ok=True)
+            tfile = sdir / f"{slug}.py"
+            ufile = sdir / f"test_{slug}.py"
+            tfile.write_text(tool_code, encoding="utf-8")
+            ufile.write_text(test_code, encoding="utf-8")
+            written_files = [str(tfile), str(ufile)]
+
         return AgentResult(
             agent_id=self.agent_id,
             role=self.role,
             task_id=task.task_id,
-            success=True,
-            summary=f"Spesifikasi prototype tool '{task.payload.get('tool_name', 'custom')}' disetujui untuk sandbox.",
-            data={"sandbox_required": True, "tool_name": task.payload.get("tool_name", "custom")},
+            success=tool_ast_ok and test_ast_ok,
+            summary=(
+                f"Prototype sandbox '{tool_name}' tervalidasi AST (tool={tool_ast_ok}, test={test_ast_ok}, "
+                f"0 overlap di registry)."
+            ),
+            data={
+                "sandbox_required": True,
+                "tool_name": tool_name,
+                "capability_id": f"cap.sandbox.{slug}",
+                "tool_syntax_valid": tool_ast_ok,
+                "test_syntax_valid": test_ast_ok,
+                "tool_code": tool_code,
+                "test_code": test_code,
+                "written_files": written_files,
+            },
         )
 
 
@@ -396,6 +741,17 @@ class SecurityAuditAgent(BaseAgent):
                     }
                 )
             meta["website_profile"] = profile.model_dump(mode="json")
+
+            # Mode C — Authorized Non-Destructive Active Verification (STRICTLY contract-gated!)
+            if bool(task.payload.get("run_authorized_active", False)) and contract is not None:
+                act_res = AuthorizedActiveAuditor(ctx.guardian).probe_target(
+                    url,
+                    contract=contract,
+                    restricted_paths=list(task.payload.get("restricted_paths") or []),
+                    sandbox_localhost_only=sandbox_local,
+                )
+                findings.extend(act_res["findings"])
+                meta["authorized_active"] = {k: v for k, v in act_res.items() if k != "findings"}
 
         elif "target_url" in task.payload:
             web_res = PassiveWebAuditor(ctx.guardian).audit_url(

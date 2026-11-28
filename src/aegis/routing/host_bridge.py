@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any
 
 from aegis.governance.sanitizer import UntrustedDataSanitizer
+from aegis.intelligence.reasoning_engine import AutoStrategyDistiller
 from aegis.memory.store import AegisMemoryStore
 from aegis.models import (
     AegisFinding,
@@ -224,11 +225,23 @@ class HostAiParallelBridge:
             registry_summary=registry.summary() if registry else {},
         )
         qa_res = self.reporter.last_qa_result
+        # 6. V8 Auto-Strategy Distillation: permanently upgrade offline Tier 0 AEGIS when QA Gate passes!
+        distilled_ids: list[str] = []
+        if memory is not None and qa_res is not None and qa_res.passed:
+            distilled = AutoStrategyDistiller(memory).distill_from_overlay(
+                overlay=overlay,
+                findings=enriched_findings,
+                profile=profile,
+                qa_passed=qa_res.passed,
+            )
+            distilled_ids = [r.strategy_id for r in distilled]
+
         return {
             "engagement_id": eng_id,
             "enriched_findings_count": enriched_count,
             "active_host_ai_seats": host_ai_meta["active_seats"],
             "lessons_stored": lessons_stored,
+            "distilled_strategies": distilled_ids,
             "qa_result": qa_res.model_dump(mode="json") if qa_res else None,
             "report_files": {k: str(v) for k, v in files.items()},
         }

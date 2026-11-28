@@ -1,6 +1,19 @@
-# CHANGELOG — AEGIS V7
+# CHANGELOG — AEGIS V8
 
 Format mengacu pada [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) dan [Semantic Versioning](https://semver.org/).
+
+## [0.8.0] — 2026-11-29 (AEGIS V8 — Penuntasan Seluruh 4 Keterbatasan V7: 0 Underutilized Agents, Semantic Polarity Contradiction, Auto-Distillation & Mode C/D Deep Security)
+
+### Added
+- **Penguatan 4 Agent Sekunder menjadi 0 `UNDERUTILIZED_OVERLAP` (`src/aegis/agents/catalog.py`, `engine.py`, `agent_evaluator.py`):**
+  - `MasterOrchestratorAgent`: kini aktif di `run_website_intelligence()` menyusun DAG eksekusi 8-tahap, memeriksa `KILL_SWITCH`, strategi memori aktif, dan peringatan pre-flight.
+  - `AutonomousResearchAgent`: kini aktif melakukan koroborasi lintas 8 lapisan memori epistemik, `CAPABILITY_REGISTRY.json`, dan basis standar OWASP/CWE/RFC.
+  - `RepositoryAdaptationAgent`: terhubung tunggal ke `evaluate_license()`, mengkarantina `AGPL`/`SSPL`, dan menghasilkan blueprint adapter Python tervalidasi AST + baris `LICENSE_INVENTORY.md`.
+  - `ToolBuilderAgent`: memeriksa overlap nyata terhadap `CAPABILITY_REGISTRY.json` (menolak rebuild kapabilitas aktif) dan menyintesis scaffold tool + unit test tervalidasi AST di sandbox saat gap terbukti.
+- **Negation-Aware Cross-Topic Semantic & Numeric-Bound Contradiction Detection (`src/aegis/memory/integrity.py`):** Mendeteksi konflik polaritas `ENFORCE` vs `WEAKEN` lintas nama topik berbeda (Bahasa Indonesia & Inggris), mengenali negasi aman (`Never disable HSTS` tidak memicu false contradiction), serta menangkap konflik batas numerik (`HSTS max-age=0` vs `31536000`, `TLS 1.0/1.1` vs `1.2/1.3`).
+- **Auto-Strategy Distillation & Privacy-Gated Hybrid LLM Reasoning (`src/aegis/intelligence/reasoning_engine.py`, `host_bridge.py`, CLI `aegis learn-strategy` & `--llm-enhance`):** Setiap overlay Host-AI yang lolos 14-Check QA Gate otomatis didistilasi (via `LearningIntegrityEngine`) menjadi `AdaptiveStrategyRule` permanen yang langsung menaikkan akurasi mode offline Tier 0 setelah cold restart; penalaran LLM eksternal tetap privacy-gated dan gagal-aman ke Tier 0 pada data `RESTRICTED`.
+- **Mode C Authorized Non-Destructive Active Verification Auditor (`src/aegis/auditors/authorized_active.py`, CLI `aegis analyze --contract roe.yaml --active`):** Strictly gated oleh `AuthorizationScopeGuardian` (`MODE_C_AUTHORIZED_ACTIVE`, 0 false allows tanpa kontrak sah); menguji CORS dynamic origin reflection, metode `OPTIONS`/`TRACE`, eksposur `.env`/`.git/HEAD`/actuator/OpenAPI (dengan guard anti-soft-200 HTML & redaksi secret otomatis), `Cache-Control` rute sensitif, dan akses tanpa token pada rute terbatas.
+- **Deep Mode D Backend Python & JS/TS SAST (`src/aegis/auditors/local_sast.py`, `coverage.py`):** Menambahkan deteksi AST Python untuk **SQL Injection (`CWE-89`)**, **Unsafe Deserialization (`pickle`/`marshal`/`yaml.load`, `CWE-502`)**, dan **Endpoint Mutasi Tanpa AuthZ/IDOR (`CWE-639`)**, serta pola keamanan **JS/TS/React/Express** (`dangerouslySetInnerHTML`/`innerHTML`, `child_process.exec`, `eval`, dan route Express tanpa middleware auth) dengan **0 false positive** pada kode aman terparameterisasi.
 
 ## [0.7.0] — 2026-11-26 (AEGIS V7 — Adaptive Intelligence, 8-Layer Long-Term Memory, OWASP ASI06 Integrity & Independent Held-Out Lab)
 

@@ -1,3 +1,3 @@
-"""AEGIS V7 — Adaptive Intelligence, 8-Layer Verified Continuous Learning & Defensive Security Platform."""
+"""AEGIS V8 — Full 16-Agent Adaptive Intelligence, Mode C Active Verification & Deep Mode D SAST Platform."""
 
-__version__ = "0.7.0"
+__version__ = "0.8.0"
