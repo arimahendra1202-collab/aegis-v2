@@ -1,6 +1,15 @@
-# CHANGELOG — AEGIS V8
+# CHANGELOG — AEGIS V9
 
 Format mengacu pada [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) dan [Semantic Versioning](https://semver.org/).
+
+## [0.9.0] — 2026-11-29 (AEGIS V9 — URL-First Black-Box External Security Posture Intelligence & 15-Check Anti-Fabrication QA Gate)
+
+### Added
+- **URL-First Same-Origin Passive Multi-Page Crawler & Site Context Profiler (`src/aegis/auditors/url_crawler.py`):** Cukup dari input URL saja (tanpa source code/SSH/admin), otomatis membaca `sitemap.xml` & link internal same-origin (dibatasi aman maks 8 halaman, memprioritaskan `/login`, `/checkout`, `/register`, `/admin`, `/api`), menyimpulkan konteks bisnis website, menangkap kelemahan khusus sub-halaman tanpa duplikasi noise, serta memeriksa kebocoran stack trace pada halaman error (**OWASP Top 10:2025 A10**, `WEB-ERROR-STACKTRACE-LEAK`).
+- **Public JS Bundle Secret, Source Map & BaaS Posture Analyzer (`src/aegis/auditors/js_surface.py`):** Memeriksa berkas JS publik same-origin yang disajikan ke browser untuk mendeteksi kredensial bocor (`WEB-JS-EXPOSED-SECRET-*` dengan redaksi seketika), production source map terbuka (`WEB-JS-SOURCEMAP-EXPOSED`), konfigurasi klien Firebase/Supabase (advisory jujur tanpa eksploitasi), sinyal `localStorage` JWT (`POTENTIAL`), rute API publik, serta library frontend EOL beyond jQuery (AngularJS 1.x, Bootstrap <4, Lodash <4.17.21, Vue 2.x — selalu `POTENTIAL`).
+- **Deep DNS EASM Posture (`src/aegis/auditors/passive_intel.py`):** Menambahkan penghitung mekanisme DNS lookup SPF RFC 7208 (`DNS-SPF-LOOKUP-LIMIT-EXCEEDED` bila >10), metadata pasif MTA-STS/TLS-RPT/DNSSEC, serta detektor pasif **Dangling CNAME / Risiko Subdomain Takeover** (`DNS-SUBDOMAIN-TAKEOVER-RISK-*`, `POTENTIAL`, 0 eksploitasi) dari subdomain Certificate Transparency.
+- **8-Question Deep External Root Cause & 15-Check QA Gate (`root_cause.py`, `report_qa.py`, `generator.py`, `scoring.py`, `remediation.py`, `business_explainer.py`):** Setiap temuan kini secara eksplisit menjawab pertanyaan ke-8 (*"Apa yang belum dapat dipastikan dari pemeriksaan eksternal?"* — `external_verification_boundary`), sementara **`QA-15-ANTI-BACKEND-FABRICATION`** memblokir fabrikasi path file internal atau tabel database pada mode black-box.
+- **V9 URL-Only Black-Box Benchmark Lab (`src/aegis/benchmark/v9_url_lab.py`, CLI `aegis benchmark-v9`):** Membuktikan secara objektif keunggulan V9 URL-First dibanding V8 single-page saat input **hanya URL** (0 source code, 0 kontrak), 0 false positive pada situs hardened, dan verifikasi `QA-15`.
 
 ## [0.8.0] — 2026-11-29 (AEGIS V8 — Penuntasan Seluruh 4 Keterbatasan V7: 0 Underutilized Agents, Semantic Polarity Contradiction, Auto-Distillation & Mode C/D Deep Security)
 

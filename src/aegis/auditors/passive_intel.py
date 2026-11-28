@@ -28,6 +28,88 @@ from aegis.models import (
 
 CAPABILITY_ID = "cap.audit.passive_domain_intel"
 
+TAKEOVER_CNAME_SIGNATURES: dict[str, str] = {
+    ".s3.amazonaws.com": "AWS S3 Bucket",
+    ".s3-website": "AWS S3 Website",
+    ".github.io": "GitHub Pages",
+    ".herokuapp.com": "Heroku",
+    ".azurewebsites.net": "Azure App Service",
+    ".cloudapp.net": "Azure CloudApp",
+    ".myshopify.com": "Shopify",
+    ".fastly.net": "Fastly CDN",
+    ".surge.sh": "Surge.sh",
+    ".netlify.app": "Netlify",
+    ".pantheonsite.io": "Pantheon",
+    ".ghost.io": "Ghost",
+    ".herokudns.com": "Heroku DNS",
+}
+
+
+def count_spf_mechanisms_static(spf_record: str) -> tuple[int, list[str]]:
+    """Counts RFC 7208 DNS-querying mechanisms in an SPF record (a, mx, ptr, include, exists, redirect)."""
+    count = 0
+    includes: list[str] = []
+    for tok in spf_record.split():
+        low = tok.lower().lstrip("+-~?")
+        if low.startswith("include:"):
+            count += 1
+            includes.append(low.split(":", 1)[1])
+        elif low.startswith("redirect="):
+            count += 1
+            includes.append(low.split("=", 1)[1])
+        elif low == "a" or low.startswith(("a:", "a/")) or low == "mx" or low.startswith(("mx:", "mx/")) or low == "ptr" or low.startswith("ptr:") or low.startswith("exists:"):
+            count += 1
+    return count, includes
+
+
+def evaluate_dangling_cnames(
+    cname_map: dict[str, tuple[str, bool]],
+) -> tuple[list[str], list[AegisFinding]]:
+    """Evaluates passively observed subdomain CNAMEs for potential dangling cloud-takeover risk.
+
+    `cname_map`: mapping `subdomain -> (cname_target, target_resolves_to_ip)`.
+    Strictly passive DNS evidence — NEVER attempts claiming/exploitation.
+    """
+    dangling: list[str] = []
+    findings: list[AegisFinding] = []
+    for sub, (target, resolves) in cname_map.items():
+        if resolves:
+            continue
+        t_low = target.lower().rstrip(".")
+        provider = next(
+            (pname for suffix, pname in TAKEOVER_CNAME_SIGNATURES.items() if suffix in f".{t_low}"),
+            None,
+        )
+        if not provider:
+            continue
+        dangling.append(f"{sub} -> {target} ({provider}, NXDOMAIN)")
+        findings.append(
+            AegisFinding(
+                finding_id=f"DNS-SUBDOMAIN-TAKEOVER-RISK-{sub.replace('.', '-').upper()[:36]}",
+                title=f"Indikasi Dangling CNAME / Risiko Subdomain Takeover ({sub} -> {provider})",
+                affected_component=f"DNS CNAME {sub}",
+                sanitized_evidence=f"Subdomain `{sub}` memiliki CNAME menuju `{target}` ({provider}) yang saat ini tidak ter-resolve (NXDOMAIN).",
+                validation_status=FindingStatus.POTENTIAL,
+                confidence=0.84,
+                severity=Severity.HIGH,
+                cwe_id="CWE-284",
+                cvss_score=7.5,
+                asvs_ref="OWASP ASVS 5.0 V13.1 / EASM DNS Hygiene",
+                root_cause=f"Record DNS CNAME `{sub}` masih menunjuk ke resource cloud eksternal (`{provider}`) yang kemungkinan sudah dihapus/tidak aktif.",
+                root_cause_category=RootCauseCategory.DEPLOYMENT,
+                user_impact="Jika pihak luar berhasil mendaftarkan ulang nama resource yatim pada penyedia cloud tersebut, subdomain resmi klien dapat dipakai untuk phishing atau membaca cookie scope domain induk.",
+                business_impact="Risiko penyalahgunaan reputasi domain resmi, phishing pelanggan, dan kebocoran sesi cookie lintas subdomain.",
+                remediation=f"Segera hapus record DNS CNAME `{sub}` pada panel DNS jika layanan sudah tidak digunakan, atau klaim/aktifkan kembali resource sah di `{provider}`.",
+                retest_plan=f"Jalankan kueri DNS CNAME/A terhadap `{sub}` dan pastikan CNAME menggantung telah dihapus atau mengarah ke resource aktif milik organisasi.",
+                external_verification_boundary=(
+                    "Pemeriksaan pasif hanya mengonfirmasi DNS CNAME menunjuk ke target NXDOMAIN pada penyedia cloud berisiko; "
+                    "AEGIS TIDAK mencoba mendaftarkan atau mengambil alih resource tersebut sehingga ketersediaan klaim aktual di sisi vendor cloud bersifat indikatif."
+                ),
+                source_capability=CAPABILITY_ID,
+            )
+        )
+    return dangling, findings
+
 
 def _extract_domain(target: str) -> str:
     parsed = urlparse(target if "://" in target else f"https://{target}")
@@ -128,6 +210,7 @@ class PassiveIntelligenceAuditor:
                 ToolExecutionStatus(tool_name="public_dns", status="SKIPPED", detail="Dinonaktifkan oleh operator (--no-dns).")
             )
 
+        dangling_cnames: list[str] = []
         if query_ct:
             t_ct = time.perf_counter()
             ct_subs, ct_err = self._query_crt_sh(domain)
@@ -151,6 +234,11 @@ class PassiveIntelligenceAuditor:
                         duration_ms=ct_ms,
                     )
                 )
+                # V9 Passive Dangling CNAME / Subdomain Takeover Check (bounded to first 12 subdomains)
+                if query_dns and ct_subs:
+                    cname_map = self._probe_subdomain_cnames(ct_subs[:12])
+                    dangling_cnames, takeover_findings = evaluate_dangling_cnames(cname_map)
+                    findings.extend(takeover_findings)
         else:
             ct_status = "SKIPPED (--no-ct)"
             tool_statuses.append(
@@ -164,6 +252,7 @@ class PassiveIntelligenceAuditor:
             "email_security": email_sec,
             "ct_subdomains": ct_subs,
             "ct_status": ct_status,
+            "dangling_cnames": dangling_cnames,
             "tech_hints": tech_hints,
             "findings": findings,
             "sources": sources,
@@ -182,13 +271,42 @@ class PassiveIntelligenceAuditor:
                 records[rtype] = [r.to_text().strip('"') for r in ans]
             except (dns.exception.DNSException, OSError):
                 records[rtype] = []
-        # Query DMARC TXT explicitly
-        try:
-            dmarc_ans = resolver.resolve(f"_dmarc.{domain}", "TXT")
-            records["DMARC_TXT"] = [r.to_text().strip('"') for r in dmarc_ans]
-        except (dns.exception.DNSException, OSError):
-            records["DMARC_TXT"] = []
+        # Query DMARC, MTA-STS, TLS-RPT, and DNSSEC DNSKEY passively
+        for key, qname, qtype in (
+            ("DMARC_TXT", f"_dmarc.{domain}", "TXT"),
+            ("MTA_STS_TXT", f"_mta-sts.{domain}", "TXT"),
+            ("TLS_RPT_TXT", f"_smtp._tls.{domain}", "TXT"),
+            ("DNSKEY", domain, "DNSKEY"),
+        ):
+            try:
+                ans = resolver.resolve(qname, qtype)
+                records[key] = [r.to_text().strip('"') for r in ans]
+            except (dns.exception.DNSException, OSError):
+                records[key] = []
         return records
+
+    def _probe_subdomain_cnames(self, subdomains: list[str]) -> dict[str, tuple[str, bool]]:
+        resolver = dns.resolver.Resolver()
+        resolver.lifetime = min(self.timeout, 3.0)
+        resolver.timeout = 2.0
+        cname_map: dict[str, tuple[str, bool]] = {}
+        for sub in subdomains:
+            try:
+                c_ans = resolver.resolve(sub, "CNAME")
+                if not c_ans:
+                    continue
+                cname_target = str(c_ans[0].target).rstrip(".")
+                resolves = True
+                try:
+                    resolver.resolve(cname_target, "A")
+                except dns.resolver.NXDOMAIN:
+                    resolves = False
+                except (dns.exception.DNSException, OSError):
+                    resolves = True
+                cname_map[sub] = (cname_target, resolves)
+            except (dns.exception.DNSException, OSError):
+                continue
+        return cname_map
 
     def _evaluate_dns_posture(
         self, domain: str, records: dict[str, list[str]]
@@ -225,16 +343,24 @@ class PassiveIntelligenceAuditor:
             else:
                 dmarc_policy = "present"
 
+        spf_lookup_count = 0
+        if len(spf_records) == 1:
+            spf_lookup_count, _ = count_spf_mechanisms_static(spf_records[0])
+
         email_sec = {
             "mx_count": len(records.get("MX", [])),
             "spf_present": bool(spf_records),
             "spf_policy": spf_policy,
             "spf_raw": spf_records[0] if spf_records else None,
             "spf_records": spf_records,
+            "spf_lookup_count": spf_lookup_count,
             "dmarc_present": bool(dmarc_records),
             "dmarc_policy": dmarc_policy,
             "dmarc_raw": dmarc_records[0] if dmarc_records else None,
             "caa_present": bool(caa_records),
+            "mta_sts_present": any("v=stsv1" in t.lower() for t in records.get("MTA_STS_TXT", [])),
+            "tls_rpt_present": any("v=tlsrptv1" in t.lower() for t in records.get("TLS_RPT_TXT", [])),
+            "dnssec_present": bool(records.get("DNSKEY")),
         }
 
         # Only flag DNS email findings if the domain itself resolved (avoid false findings when offline)
@@ -284,6 +410,30 @@ class PassiveIntelligenceAuditor:
                     business_impact="Kerusakan reputasi merek dan potensi penipuan bisnis (BEC/phishing).",
                     remediation="Tambahkan record TXT SPF yang hanya mengizinkan pengirim email sah dan akhiri dengan `~all` atau `-all`.",
                     retest_plan=f"Jalankan kueri DNS TXT untuk `{domain}` dan pastikan `v=spf1 ... -all` (atau `~all`) aktif.",
+                    source_capability=CAPABILITY_ID,
+                )
+            )
+
+        elif spf_lookup_count > 10:
+            findings.append(
+                AegisFinding(
+                    finding_id="DNS-SPF-LOOKUP-LIMIT-EXCEEDED",
+                    title=f"Record DNS SPF Melampaui Batas Maksimal 10 DNS Lookup RFC 7208 ({spf_lookup_count} mekanisme)",
+                    affected_component=f"DNS TXT {domain}",
+                    sanitized_evidence=f"SPF record memiliki {spf_lookup_count} mekanisme DNS lookup (>10): {spf_records[0][:200]}",
+                    validation_status=FindingStatus.CONFIRMED,
+                    confidence=0.96,
+                    severity=Severity.MEDIUM,
+                    cwe_id="CWE-290",
+                    cvss_score=5.3,
+                    asvs_ref="RFC 7208 Section 4.6.4 / OWASP ASVS 5.0 V13.1",
+                    root_cause="Terlalu banyak mekanisme `include:`/`a`/`mx`/`redirect=` dalam satu record SPF sehingga melampaui batas keras 10 DNS lookup RFC 7208 dan memicu `PermError`.",
+                    root_cause_category=RootCauseCategory.CONFIGURATION,
+                    user_impact="Email resmi domain berisiko gagal verifikasi SPF (PermError) dan ditolak/masuk spam.",
+                    business_impact="Gangguan deliverability email bisnis dan melemahnya efektivitas proteksi anti-spoofing.",
+                    remediation="Pangkas layanan pengirim email yang sudah tidak dipakai dari record SPF atau terapkan SPF flattening / pemisahan subdomain pengirim agar total DNS lookup <= 10.",
+                    retest_plan=f"Evaluasi ulang record TXT SPF `{domain}` dan pastikan jumlah mekanisme DNS lookup <= 10.",
+                    external_verification_boundary="Jumlah lookup di atas merupakan batas bawah dari record tingkat puncak; nested include milik penyedia pihak ketiga dapat menambah total lookup lebih tinggi lagi.",
                     source_capability=CAPABILITY_ID,
                 )
             )

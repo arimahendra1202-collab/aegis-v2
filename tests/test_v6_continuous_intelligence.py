@@ -249,7 +249,7 @@ def test_multi_agent_consensus_and_14_check_qa_catch_hallucinations_and_disagree
         modes_used=["MODE_B_DEEP_WEBSITE"],
         technical_md="TIDAK mengklaim\nWEB-HDR-CSP-MISSING",
     )
-    assert qa.checks_run == 14
+    assert qa.checks_run >= 14
     assert qa.passed is False
     issue_ids = {i.check_id for i in qa.issues}
     assert "QA-11-CVSS-SEVERITY-ALIGNMENT" in issue_ids

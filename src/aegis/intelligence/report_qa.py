@@ -8,6 +8,7 @@ uncalibrated confidence, tool-failure conflation, secret leakage, or overclaimin
 from __future__ import annotations
 
 import json
+import re
 from typing import Any
 
 from aegis.governance.sanitizer import UntrustedDataSanitizer
@@ -22,6 +23,12 @@ from aegis.models import (
     RiskCorrelation,
     Severity,
     WebsiteProfile,
+)
+
+FABRICATED_INTERNAL_RE = re.compile(
+    r"(?i)(?:/var/www/[a-z0-9_./-]+|c:\\inetpub\\[a-z0-9_.\\-]+|app/controllers/[a-z0-9_.-]+\.(?:php|py|ts|js)|"
+    r"src/controllers/[a-z0-9_.-]+\.(?:py|ts|js)|tabel\s+database\s+[`'\"]?[a-z0-9_]+[`'\"]?\s+tidak\s+terenkripsi|"
+    r"isi\s+database\s+(?:pelanggan|users)\s+(?:telah\s+)?bocor)"
 )
 
 
@@ -45,7 +52,7 @@ class ReportQualityAssuranceGate:
         report_json: str = "",
     ) -> ReportQaResult:
         issues: list[QaIssue] = []
-        checks_run = 14
+        checks_run = 15
 
         # QA-01: Every finding must carry non-empty sanitized evidence
         for f in findings:
@@ -390,6 +397,33 @@ class ReportQualityAssuranceGate:
                             check_id="QA-14-AGENT-DISAGREEMENT-CHECK",
                             severity="WARNING",
                             message=f"Ketidaksepakatan antar-agent `{dis.disagreement_id}` ({dis.agent_a} vs {dis.agent_b}) perlu tinjauan manusia.",
+                        )
+                    )
+
+        # QA-15: URL-First Anti-Backend-Fabrication & External Uncertainty Boundary Gate (V9 Section 4)
+        is_blackbox_only = "MODE_D_DEEP_ROOT_CAUSE" not in used
+        if is_blackbox_only:
+            for f in findings:
+                ev_low = (f.sanitized_evidence or "").lower()
+                text_to_check = f"{f.root_cause} {f.problem_description} {f.remediation}"
+                m_fab = FABRICATED_INTERNAL_RE.search(text_to_check)
+                if m_fab and m_fab.group(0).lower() not in ev_low:
+                    issues.append(
+                        QaIssue(
+                            check_id="QA-15-ANTI-BACKEND-FABRICATION",
+                            severity="ERROR",
+                            message=(
+                                f"Indikasi fabrikasi detail internal pada mode black-box `{f.finding_id}`: "
+                                f"menyebut `{m_fab.group(0)}` tanpa bukti observasi maupun akses Mode D."
+                            ),
+                        )
+                    )
+                if not (f.external_verification_boundary or f.assessment_limitations).strip():
+                    issues.append(
+                        QaIssue(
+                            check_id="QA-15-ANTI-BACKEND-FABRICATION",
+                            severity="WARNING",
+                            message=f"Temuan `{f.finding_id}` belum menjelaskan batas hal yang tidak dapat dipastikan dari pemeriksaan eksternal.",
                         )
                     )
 

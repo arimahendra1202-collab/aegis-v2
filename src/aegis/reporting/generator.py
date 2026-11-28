@@ -745,6 +745,9 @@ class ReportGenerator:
                 lines.extend(
                     [
                         "",
+                        f"- **Konteks Website Teridentifikasi:** {profile.website_context}",
+                        f"- **Cakupan URL-First Black-Box:** `{len(profile.crawled_urls)}` halaman same-origin dipindai | `{len(profile.js_bundles_inspected)}` bundle JS publik diperiksa | `{len(profile.exposed_sourcemaps)}` source map terbuka | `{len(profile.dangling_cnames)}` dangling CNAME",
+                        "",
                         "### Status Eksekusi Tools",
                         "| Tool | Status | Detail | Durasi |",
                         "| :--- | :---: | :--- | :---: |",
@@ -815,6 +818,7 @@ class ReportGenerator:
                 [
                     f"21. **Referensi Resmi:** {refs}",
                     f"22. **Limitasi Pemeriksaan Temuan:** {f.assessment_limitations}",
+                    f"23. **Apa yang Belum Dapat Dipastikan dari Pemeriksaan Eksternal:** {f.external_verification_boundary or f.assessment_limitations}",
                 ]
             )
             if f.additional_info_needed:

@@ -772,6 +772,48 @@
       "last_verification_date": "2026-11-29",
       "integration_status": "ACTIVE",
       "rollback_procedure": "Nonaktifkan --llm-enhance atau hapus panggilan AutoStrategyDistiller di host_bridge.py."
+    },
+    {
+      "capability_id": "cap.audit.url_first_passive_crawler",
+      "name": "URL-First Same-Origin Passive Multi-Page Crawler & A10:2025 Error Leakage Checker",
+      "description": "Menyusuri halaman same-origin publik (robots.txt, sitemap.xml, link internal terbatas maks 8 halaman), menyimpulkan konteks bisnis website, mendeteksi kelemahan khusus sub-halaman (/login, /checkout), dan memeriksa kebocoran stack trace (OWASP A10:2025) hanya dari input URL.",
+      "source": "internal_v9_url_first",
+      "repository_url": "local://src/aegis/auditors/url_crawler.py",
+      "version": "0.9.0",
+      "commit": "local",
+      "license": "MIT",
+      "dependencies": ["httpx>=0.28.1", "beautifulsoup4>=4.13"],
+      "permissions": ["audit_passive_web"],
+      "input_schema": {"type": "object", "required": ["root_url", "root_html"]},
+      "output_schema": {"type": "object", "required": ["website_context", "crawled_urls", "script_urls", "findings"]},
+      "installation_requirements": "Built-in Python 3.11 + httpx + BeautifulSoup4.",
+      "security_review_status": "PASSED_URL_FIRST_BLACKBOX_BENCHMARK",
+      "benchmark_results": {"clean_hardened_fp": 0, "same_origin_bounded": true},
+      "known_limitations": ["Hanya menyusuri halaman publik same-origin tanpa login; area pasca-login tetap berstatus NOT ASSESSED."],
+      "last_verification_date": "2026-11-29",
+      "integration_status": "ACTIVE",
+      "rollback_procedure": "Panggil DeepWebsiteAnalyzer.analyze_url(..., deep_url_crawl=False)."
+    },
+    {
+      "capability_id": "cap.audit.url_first_js_surface",
+      "name": "Public JS Bundle Secret, Source Map (.js.map) & BaaS Posture Analyzer",
+      "description": "Menganalisis secara pasif berkas JavaScript publik same-origin yang disajikan ke browser: deteksi kredensial bocor (teredaksi seketika), production source map terbuka, konfigurasi klien Firebase/Supabase (advisory non-eksploitasi), localStorage token signal, dan library frontend EOL.",
+      "source": "internal_v9_url_first",
+      "repository_url": "local://src/aegis/auditors/js_surface.py",
+      "version": "0.9.0",
+      "commit": "local",
+      "license": "MIT",
+      "dependencies": ["httpx>=0.28.1"],
+      "permissions": ["audit_passive_web"],
+      "input_schema": {"type": "object", "required": ["base_url", "script_urls"]},
+      "output_schema": {"type": "object", "required": ["inspected", "exposed_sourcemaps", "findings"]},
+      "installation_requirements": "Built-in Python 3.11 + httpx.",
+      "security_review_status": "PASSED_SECRET_REDACTION_AND_BLACKBOX_TESTS",
+      "benchmark_results": {"raw_secret_leakage": 0, "outdated_libs_calibrated_potential": true},
+      "known_limitations": ["Tidak menguji validitas kunci atau mengakses database Firebase/Supabase klien tanpa izin Mode C/D."],
+      "last_verification_date": "2026-11-29",
+      "integration_status": "ACTIVE",
+      "rollback_procedure": "Panggil DeepWebsiteAnalyzer.analyze_url(..., deep_url_crawl=False)."
     }
   ]
 }

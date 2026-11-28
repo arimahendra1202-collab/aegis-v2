@@ -43,6 +43,54 @@ class BusinessOwnerExplanationEngine:
         fid = f.finding_id
         urg = _urgency_for_severity(f.severity)
 
+        if fid.startswith("WEB-JS-EXPOSED-SECRET-"):
+            return BusinessExplanation(
+                plain_summary="Ditemukan kunci rahasia/API key yang ikut terbawa masuk ke berkas JavaScript publik yang bisa dibuka siapa saja lewat browser.",
+                everyday_analogy="Seperti menempelkan kunci brankas atau PIN rekening kantor di papan pengumuman depan toko — siapa pun yang lewat tinggal mencatatnya.",
+                why_dangerous="Siapa saja yang menekan Inspect Element / DevTools di browser dapat menyalin kunci tersebut dan mencoba mengakses layanan berbayar atau data bisnis Anda.",
+                what_could_happen="Penyalahgunaan tagihan cloud/pembayaran, akses tidak sah ke layanan pihak ketiga, atau kebocoran data.",
+                developer_action="Segera cabut dan ganti (rotate) kunci yang bocor, pindahkan pemanggilan layanan rahasia ke sisi server backend (jangan pernah ditaruh di kode frontend), lalu deploy ulang.",
+                urgency_label=urg,
+                how_to_know_fixed="Kunci lama sudah dinonaktifkan dan pemeriksaan ulang pada berkas JS publik AEGIS tidak lagi menemukan pola kunci rahasia.",
+                glossary_terms={},
+            )
+
+        if fid == "WEB-JS-SOURCEMAP-EXPOSED":
+            return BusinessExplanation(
+                plain_summary="Cetak biru kode frontend asli (berkas `.js.map`) ikut terpasang dan bisa diunduh bebas oleh siapa saja dari website produksi.",
+                everyday_analogy="Seperti sudah membangun gedung toko yang rapi, tetapi lupa meninggalkan denah instalasi kabel dan ruang kontrol lengkap di meja resepsionis.",
+                why_dangerous="Mempermudah pihak tak bertanggung jawab membaca struktur kode tampilan asli dan daftar alamat API internal Anda jauh lebih cepat.",
+                what_could_happen="Pemetaan celah keamanan oleh pihak luar menjadi jauh lebih mudah serta kode frontend asli dapat disalin.",
+                developer_action="Matikan publikasi berkas source map pada pengaturan build produksi (mis. `productionBrowserSourceMaps: false`) lalu deploy ulang.",
+                urgency_label=urg,
+                how_to_know_fixed="Mengakses alamat `.js.map` mengembalikan 404 (tidak ditemukan) saat dicek ulang oleh AEGIS.",
+                glossary_terms={},
+            )
+
+        if fid == "WEB-ERROR-STACKTRACE-LEAK":
+            return BusinessExplanation(
+                plain_summary="Saat pengunjung membuka halaman yang salah/error, website menampilkan pesan teknis internal server (stack trace) secara terbuka.",
+                everyday_analogy="Seperti mesin kasir yang saat rusak malah menampilkan kode program dan alamat gudang internal di layar menghadap pembeli, bukan sekadar tulisan 'Maaf, halaman tidak ditemukan'.",
+                why_dangerous="Pesan error teknis membocorkan jenis framework, struktur direktori, atau bentuk kueri database yang sangat dicari pelaku serangan.",
+                what_could_happen="Pelaku serangan mendapat petunjuk akurat untuk menyusun serangan lanjutan yang menargetkan sistem Anda.",
+                developer_action="Matikan mode debug (`APP_DEBUG=false` / `DEBUG=False`) di server produksi dan tampilkan halaman error ramah pengguna saja.",
+                urgency_label=urg,
+                how_to_know_fixed="Saat alamat halaman acak dibuka, website hanya menampilkan halaman 404 bersih tanpa pesan teknis internal.",
+                glossary_terms={},
+            )
+
+        if fid.startswith("DNS-SUBDOMAIN-TAKEOVER-RISK-"):
+            return BusinessExplanation(
+                plain_summary="Salah satu subdomain resmi Anda masih menunjuk ke layanan cloud lama yang sudah kosong/tidak aktif (dangling CNAME).",
+                everyday_analogy="Seperti papan petunjuk cabang toko Anda masih menunjuk ke ruko yang sewanya sudah habis — orang asing bisa menyewa ruko kosong itu dan memasang papan nama bisnis Anda untuk menipu pelanggan.",
+                why_dangerous="Jika pihak lain mendaftarkan ulang nama layanan kosong itu di penyedia cloud, mereka bisa menguasai subdomain resmi milik bisnis Anda.",
+                what_could_happen="Halaman phishing resmi di bawah nama domain bisnis Anda serta potensi pencurian sesi cookie pelanggan.",
+                developer_action="Hapus record DNS CNAME subdomain yang sudah tidak terpakai tersebut di panel DNS domain Anda.",
+                urgency_label=urg,
+                how_to_know_fixed="Pengecekan ulang DNS memastikan record CNAME kosong sudah dihapus atau menunjuk ke layanan aktif milik Anda.",
+                glossary_terms={},
+            )
+
         if fid == "DNS-SPF-MULTIPLE-PERMERROR":
             return BusinessExplanation(
                 plain_summary="Pengaturan daftar pengirim email resmi (SPF) untuk domain Anda tertulis dua kali secara terpisah sehingga saling bentrok.",

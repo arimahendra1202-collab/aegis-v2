@@ -619,6 +619,26 @@ def synthesize_regression(
     console.print(tbl)
 
 
+@app.command("benchmark-v9")
+def benchmark_v9() -> None:
+    """Jalankan Laboratorium Benchmark URL-First Black-Box AEGIS V9 (Input HANYA URL, tanpa source code/kontrak)."""
+    from aegis.benchmark.v9_url_lab import V9UrlFirstBenchmarkLab
+
+    r = V9UrlFirstBenchmarkLab(Path.cwd()).run()
+    tbl = Table(title=f"AEGIS V9 URL-First Black-Box Benchmark — {r.run_id}")
+    tbl.add_column("Metrik (URL-Only Black-Box)", style="cyan")
+    tbl.add_column("Nilai", style="bold")
+    tbl.add_row("Temuan URL-Only (V8 Single-Page -> V9 Deep)", f"{r.v8_single_page_findings_count} -> {r.v9_url_first_findings_count} (+{r.additional_url_only_findings_discovered} temuan baru)")
+    tbl.add_row("Konteks Website Teridentifikasi", r.website_context_inferred)
+    tbl.add_row("Crawl / JS Bundles / Source Maps", f"{r.crawled_pages_count} halaman / {r.js_bundles_inspected_count} JS / {r.sourcemaps_detected_count} .map")
+    tbl.add_row("Clean Hardened URL (True Negative)", f"{r.clean_hardened_non_info_findings} false positives")
+    tbl.add_row("15-Check QA Gate & Anti-Fabrication Trap", f"RealRunPass={r.qa_15_passed_on_real_run} | TrapCaught={r.qa_15_caught_fabricated_backend_trap}")
+    tbl.add_row("8-Question External Uncertainty Coverage", str(r.all_findings_have_external_boundary))
+    tbl.add_row("DNS EASM (SPF >10 & Dangling CNAME)", f"SPF>10={r.spf_lookup_limit_detected} | TakeoverRisk={r.dangling_cname_takeover_detected}")
+    tbl.add_row("Tokens / Cost / Latency / RAM", f"{r.tokens_used} tok / ${r.estimated_cost_usd:.2f} / {r.total_duration_ms} ms / {r.peak_memory_mb} MB")
+    console.print(tbl)
+
+
 @app.command("benchmark-v7")
 def benchmark_v7(
     no_update_md: bool = typer.Option(False, "--no-update-md", help="Jangan tulis ulang BENCHMARK_REPORT.md."),

@@ -138,12 +138,89 @@ ROOT_CAUSE_KNOWLEDGE: dict[str, dict[str, object]] = {
         "problem": "Teramati indikasi penggunaan komponen/pustaka pihak ketiga yang sudah usang.",
         "scenario": "Komponen usang tidak lagi menerima pembaruan keamanan; apabila fungsi rentan terpanggil oleh alur data aplikasi, kerentanan lama dapat berdampak kembali.",
         "user_impact": "Pengguna terpapar potensi celah keamanan yang sudah diketahui publik pada komponen lawas.",
+        "external_boundary": "Pemeriksaan eksternal hanya mengamati tanda versi pada aset publik; apakah fungsi rentan benar-benar terpanggil oleh input pengguna atau telah di-backport belum dapat dipastikan tanpa audit kode.",
         "refs": [
             "https://cwe.mitre.org/data/definitions/1104.html",
-            "https://owasp.org/Top10/A06_2021-Vulnerable_and_Outdated_Components/",
+            "https://owasp.org/Top10/A03_2025-Software_Supply_Chain_Failures/",
+        ],
+    },
+    "CWE-540": {
+        "category": RootCauseCategory.DEPLOYMENT,
+        "failed_control": "Production Build Artifact Hygiene (Disabling Public Source Maps)",
+        "problem": "Berkas production JavaScript Source Map (.js.map) dapat diunduh secara publik.",
+        "scenario": "Pihak luar dapat memulihkan kode sumber frontend asli, komentar developer, dan peta rute API klien tanpa autentikasi.",
+        "user_impact": "Mempercepat pemetaan celah sisi klien serta rute sensitif aplikasi.",
+        "external_boundary": "Pemeriksaan eksternal memverifikasi keterbukaan berkas .js.map tertentu; apakah ada logika rahasia lain pada seluruh modul build hanya dapat dipastikan di repositori build.",
+        "refs": [
+            "https://cwe.mitre.org/data/definitions/540.html",
+            "https://owasp.org/Top10/A02_2025-Security_Misconfiguration/",
+        ],
+    },
+    "CWE-209": {
+        "category": RootCauseCategory.CONFIGURATION,
+        "failed_control": "Safe Exception Handling & Production Debug Suppression (OWASP A10:2025)",
+        "problem": "Respons error publik membocorkan stack trace, nama kelas internal, atau pesan database.",
+        "scenario": "Informasi detail exception membantu pihak luar memetakan versi framework, struktur direktori, dan titik lemah query/handler.",
+        "user_impact": "Meningkatkan risiko serangan lanjutan yang lebih akurat terhadap aplikasi.",
+        "external_boundary": "Pemeriksaan eksternal mengamati perilaku error pada rute publik; bagaimana exception ditangani pada endpoint pasca-login belum dapat dipastikan tanpa pengujian berizin atau akses kode.",
+        "refs": [
+            "https://cwe.mitre.org/data/definitions/209.html",
+            "https://owasp.org/Top10/A10_2025-Mishandling_of_Exceptional_Conditions/",
+        ],
+    },
+    "CWE-284": {
+        "category": RootCauseCategory.AUTHORIZATION_DESIGN,
+        "failed_control": "External Resource Ownership & Access Control Governance",
+        "problem": "Teramati indikasi kepemilikan resource eksternal/DNS atau konfigurasi akses klien yang perlu diverifikasi.",
+        "scenario": "Dangling CNAME atau aturan akses backend-as-a-service yang longgar berisiko dimanfaatkan pihak tidak berwenang.",
+        "user_impact": "Risiko phishing pada subdomain resmi atau paparan data bila kontrol akses internal longgar.",
+        "external_boundary": "Pemeriksaan pasif eksternal tidak mencoba mengambil alih subdomain atau mengakses database klien; status kepemilikan cloud/rules internal wajib dikonfirmasi oleh pemilik sistem.",
+        "refs": [
+            "https://cwe.mitre.org/data/definitions/284.html",
+            "https://owasp.org/Top10/A01_2025-Broken_Access_Control/",
+        ],
+    },
+    "CWE-922": {
+        "category": RootCauseCategory.AUTHENTICATION_DESIGN,
+        "failed_control": "Secure Browser Session Token Storage (HttpOnly Cookie vs localStorage)",
+        "problem": "Teramati indikasi penyimpanan token autentikasi di browser localStorage yang dapat dibaca JavaScript.",
+        "scenario": "Apabila terjadi injeksi skrip (XSS) pada origin yang sama, token di localStorage dapat langsung dibaca dan dieksfiltrasi.",
+        "user_impact": "Memperbesar dampak XSS menjadi pengambilalihan akun pengguna.",
+        "external_boundary": "Pemeriksaan eksternal hanya mengamati pola kode pada bundle JS publik; masa berlaku token, rotasi, dan cakupan izin aktual di server belum dapat diverifikasi secara pasif.",
+        "refs": [
+            "https://cwe.mitre.org/data/definitions/922.html",
+            "https://cheatsheetseries.owasp.org/cheatsheets/HTML5_Security_Cheat_Sheet.html",
         ],
     },
 }
+
+
+def _default_external_boundary(finding: AegisFinding) -> str:
+    fid = finding.finding_id
+    if fid.startswith("WEB-HDR-") or fid.startswith("WEB-CSP-"):
+        return (
+            "Pemeriksaan eksternal memverifikasi header respons HTTP aktual pada rute publik yang diakses; "
+            "konfigurasi reverse proxy/CDN internal, rute pasca-login, serta ada tidaknya celah XSS di kode aplikasi belum dapat dipastikan tanpa akses internal."
+        )
+    if fid.startswith("WEB-COOKIE-"):
+        return (
+            "Pemeriksaan eksternal memverifikasi atribut Set-Cookie pada respons publik; fungsi sesi internal cookie, "
+            "rotasi session ID saat login, dan mekanisme invalidasi saat logout memerlukan uji akun atau tinjauan kode."
+        )
+    if fid.startswith("DNS-"):
+        return (
+            "Pemeriksaan eksternal memverifikasi record DNS publik aktual; daftar lengkap layanan pengirim email sah internal, "
+            "DKIM selector khusus yang tidak dipublikasikan, dan kontrol konsol DNS/cloud internal memerlukan konfirmasi pemilik domain."
+        )
+    if fid.startswith("TLS-") or fid.startswith("WEB-HTTP-") or fid.startswith("WEB-MIXED-"):
+        return (
+            "Pemeriksaan eksternal mengamati lapisan transport publik; enkripsi lalu lintas internal antar-layanan "
+            "(di belakang load balancer/CDN) tidak terlihat dari pemeriksaan luar."
+        )
+    return (
+        "Pemeriksaan dilakukan secara eksternal/black-box dari informasi yang dapat diakses publik; struktur kode backend, "
+        "nama berkas internal, konfigurasi database, dan kontrol otorisasi pasca-login belum dapat dipastikan tanpa Mode C/D."
+    )
 
 
 class RootCauseIntelligenceEngine:
@@ -191,15 +268,23 @@ class RootCauseIntelligenceEngine:
             }
             if has_source_access or is_code_finding:
                 updates["root_cause_confidence"] = round(min(max(f.confidence, 0.85), 0.98), 2)
+                if not f.external_verification_boundary:
+                    updates["external_verification_boundary"] = (
+                        "Temuan berasal dari inspeksi kode/spesifikasi lokal (Mode D); perilaku runtime produksi, "
+                        "WAF eksternal, dan konfigurasi environment deployment tetap perlu diverifikasi di staging/produksi."
+                    )
                 updates["assessment_limitations"] = (
                     "Analisis akar penyebab didukung akses langsung ke kode sumber / artefak konfigurasi terkait."
                 )
             else:
                 updates["root_cause_confidence"] = round(min(f.confidence, 0.85), 2)
-                updates["assessment_limitations"] = (
-                    "Analisis dilakukan secara eksternal/pasif (black-box); nama berkas internal, fungsi backend, "
-                    "dan struktur basis data tidak diasumsikan atau dikarang."
+                boundary_note = (
+                    f.external_verification_boundary
+                    or str(kb.get("external_boundary") or "")
+                    or _default_external_boundary(f)
                 )
+                updates["external_verification_boundary"] = boundary_note
+                updates["assessment_limitations"] = boundary_note
                 if f.validation_status != FindingStatus.CONFIRMED and not f.additional_info_needed:
                     updates["additional_info_needed"] = (
                         "Akses konfigurasi server/reverse proxy atau source code (Mode D) diperlukan untuk memastikan akar penyebab pada level implementasi."

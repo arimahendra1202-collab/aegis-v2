@@ -1,9 +1,9 @@
-# PROJECT AEGIS V8
-**Full 16-Agent Adaptive Intelligence, OWASP ASI06 Semantic Integrity, Auto-Strategy Distillation, Mode C Active Verification & Deep Mode D SAST Platform**
+# PROJECT AEGIS V9
+**URL-First Black-Box External Security Posture Intelligence, Multi-Page/JS/SourceMap/DNS-EASM & Adaptive Multi-Agent Platform**
 
-> **RESEARCH FIRST · DISCOVER FIRST · REUSE FIRST · ADAPT FIRST · BUILD LAST RESORT · CONTINUOUSLY LEARN**
+> **URL-FIRST · RESEARCH FIRST · REUSE FIRST · ADAPT FIRST · EVIDENCE-BOUND · CONTINUOUSLY LEARN**
 
-AEGIS V8 (`v0.8.0`) adalah platform intelijen dan audit keamanan defensif multi-agent dengan filosofi **reuse-first**, **hemat resource** (Windows 11, 15,4 GB RAM, tanpa GPU diskret), **16 agent fungsional aktif (0 underutilized/overlap)**, **execution-layer Scope Guardian yang selalu aktif**, memori jangka panjang 8 lapis dengan deteksi kontradiksi polaritas lintas-topik & pertahanan OWASP ASI06, distilasi strategi adaptif otomatis dari sesi Host-AI, Mode C verifikasi aktif non-destruktif terotorisasi kontrak, serta Mode D SAST mendalam (Python SQLi/Deserialization/IDOR & JS/TS/React/Express).
+AEGIS V9 (`v0.9.0`) dirancang khusus untuk skenario nyata konsultan keamanan di mana klien **cukup memberikan URL website** (tanpa source code, akses database, SSH, maupun akun admin). Dari satu URL saja, AEGIS secara mandiri menjalankan Mode A + Mode B (DNS/SPF-depth/DMARC/CAA/Dangling CNAME, TLS, Same-Origin Multi-Page Crawl, Public JS Bundle Secret/SourceMap/BaaS Posture, A10:2025 Stack Trace Leak, 8-Question Black-Box Root Cause, 15-Check Anti-Fabrication QA Gate, & 3-Report System) sambil tetap mempertahankan Mode C/D sebagai fasilitas tambahan berotorisasi, 16 agent fungsional (`0` overlap), memori 8 lapis anti OWASP ASI06, dan hemat resource (`0 token` / `\$0.00` di Tier 0, Windows 11, <5 MB RAM).
 
 ---
 
@@ -93,9 +93,10 @@ uv run aegis cve-intel CVE-2021-44228
 uv run aegis mcp-serve --show-config
 uv run aegis mcp-serve
 
-# 11. Jalankan benchmark kalibrasi V4/V6 & Laboratorium Held-Out Independen V7 + Evaluasi 16 Agent + Memory Integrity
+# 11. Jalankan benchmark kalibrasi, Held-Out V7/V8, URL-First Black-Box V9, Evaluasi 16 Agent & Memory Integrity
 uv run aegis benchmark
 uv run aegis benchmark-v7
+uv run aegis benchmark-v9
 uv run aegis eval-agents
 uv run aegis memory-integrity
 

@@ -734,6 +734,7 @@ class SecurityAuditAgent(BaseAgent):
                         "ct_subdomains_count": len(intel["ct_subdomains"]) if ct_ok else None,
                         "ct_status": ct_status,
                         "ct_sample_subdomains": intel["ct_subdomains"][:20] if ct_ok else [],
+                        "dangling_cnames": list(intel.get("dangling_cnames") or []),
                         "tech_stack": list(profile.tech_stack) + list(intel["tech_hints"]),
                         "sources_consulted": list(profile.sources_consulted) + list(intel["sources"]),
                         "tool_statuses": list(profile.tool_statuses) + list(intel.get("tool_statuses") or []),

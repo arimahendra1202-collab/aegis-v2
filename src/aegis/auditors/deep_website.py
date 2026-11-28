@@ -21,8 +21,10 @@ from urllib.parse import urlparse
 import httpx
 from bs4 import BeautifulSoup
 
+from aegis.auditors.js_surface import PublicJsSurfaceAnalyzer
 from aegis.auditors.passive_tls import PassiveTlsInspector
 from aegis.auditors.passive_web import PassiveWebAuditor
+from aegis.auditors.url_crawler import PassiveUrlCrawler
 from aegis.governance.sanitizer import UntrustedDataSanitizer
 from aegis.governance.scope_guardian import AuthorizationScopeGuardian
 from aegis.models import (
@@ -51,6 +53,8 @@ class DeepWebsiteAnalyzer:
         self.sanitizer = UntrustedDataSanitizer()
         self.web_auditor = PassiveWebAuditor(guardian, timeout=timeout)
         self.tls_inspector = PassiveTlsInspector(guardian, timeout=timeout)
+        self.url_crawler = PassiveUrlCrawler(guardian, timeout=min(timeout, 6.0))
+        self.js_analyzer = PublicJsSurfaceAnalyzer(guardian, timeout=min(timeout, 6.0))
 
     def analyze_url(
         self,
@@ -59,6 +63,7 @@ class DeepWebsiteAnalyzer:
         *,
         sandbox_localhost_only: bool = False,
         check_aux_files: bool = True,
+        deep_url_crawl: bool = True,
     ) -> tuple[WebsiteProfile, list[AegisFinding]]:
         normalized_url = target_url if "://" in target_url else f"https://{target_url}"
         parsed = urlparse(normalized_url)
@@ -239,9 +244,72 @@ class DeepWebsiteAnalyzer:
         ) = self._analyze_html_and_stack(final_url, headers_lower, html_body)
         findings.extend(html_findings)
 
+        # 8. V9 URL-First Same-Origin Multi-Page Crawl + JS Bundle Secret/SourceMap/BaaS Posture
+        website_context = "Website Profil / Informasi Publik"
+        crawled_urls: list[str] = [final_url]
+        js_bundles_inspected: list[str] = []
+        exposed_sourcemaps: list[str] = []
+        if deep_url_crawl and not is_antibot_challenge and html_body:
+            t_crawl = time.perf_counter()
+            existing_ids = {f.finding_id for f in findings}
+            if any(fid.startswith("WEB-COOKIE-FLAGS-") for fid in existing_ids):
+                existing_ids.add("WEB-COOKIE-FLAGS")
+            crawl_res = self.url_crawler.crawl_and_inspect(
+                final_url,
+                html_body,
+                existing_finding_ids=existing_ids,
+                contract=contract,
+                sandbox_localhost_only=sandbox_localhost_only,
+            )
+            website_context = str(crawl_res.get("website_context") or website_context)
+            crawled_urls = list(crawl_res.get("crawled_urls") or [final_url])
+            findings.extend(crawl_res.get("findings") or [])
+            crawl_ms = round((time.perf_counter() - t_crawl) * 1000, 1)
+            tool_statuses.append(
+                ToolExecutionStatus(
+                    tool_name="url_first_passive_crawler",
+                    status="OK",
+                    detail=f"{len(crawled_urls)} halaman same-origin dipindai; konteks={website_context}",
+                    duration_ms=crawl_ms,
+                )
+            )
+            sources.append(f"URL-First Passive Multi-Page Crawler ({len(crawled_urls)} halaman)")
+
+            script_urls = list(crawl_res.get("script_urls") or [])
+            if script_urls:
+                t_js = time.perf_counter()
+                js_res = self.js_analyzer.analyze_scripts(
+                    final_url,
+                    script_urls,
+                    contract=contract,
+                    sandbox_localhost_only=sandbox_localhost_only,
+                )
+                js_bundles_inspected = list(js_res.get("inspected") or [])
+                exposed_sourcemaps = list(js_res.get("exposed_sourcemaps") or [])
+                findings.extend(js_res.get("findings") or [])
+                seen_tech_names = {t.name.lower() for t in tech_stack}
+                for ts in js_res.get("tech_signals") or []:
+                    if ts.name.lower() not in seen_tech_names:
+                        tech_stack.append(ts)
+                        seen_tech_names.add(ts.name.lower())
+                for route in js_res.get("api_routes") or []:
+                    if route not in public_api_docs:
+                        public_api_docs.append(route)
+                js_ms = round((time.perf_counter() - t_js) * 1000, 1)
+                tool_statuses.append(
+                    ToolExecutionStatus(
+                        tool_name="public_js_surface_analyzer",
+                        status="OK",
+                        detail=f"{len(js_bundles_inspected)} bundle JS publik diperiksa, {len(exposed_sourcemaps)} source map terbuka",
+                        duration_ms=js_ms,
+                    )
+                )
+                if js_bundles_inspected:
+                    sources.append(f"Public JS & SourceMap Surface Analyzer ({len(js_bundles_inspected)} bundle)")
+
         limitations.append(
-            "Mode B hanya mengamati halaman publik tanpa melewati autentikasi; kontrol otorisasi backend, "
-            "logika bisnis internal, dan area pasca-login berstatus NOT ASSESSED sampai akses/otorisasi Mode C/D diberikan."
+            "Mode B hanya mengamati halaman publik dan aset JS yang disajikan ke browser tanpa melewati autentikasi; "
+            "kontrol otorisasi backend, isi basis data, dan area pasca-login berstatus NOT ASSESSED sampai akses/otorisasi Mode C/D diberikan."
         )
 
         safe_headers: dict[str, str] = {}
@@ -274,6 +342,10 @@ class DeepWebsiteAnalyzer:
             observable_auth_mechanisms=auth_mechanisms,
             privacy_signals=privacy_signals,
             public_api_docs=public_api_docs,
+            website_context=website_context,
+            crawled_urls=crawled_urls,
+            js_bundles_inspected=js_bundles_inspected,
+            exposed_sourcemaps=exposed_sourcemaps,
             sources_consulted=sources,
             tool_statuses=tool_statuses,
             limitations=limitations,

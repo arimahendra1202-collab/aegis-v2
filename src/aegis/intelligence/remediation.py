@@ -228,6 +228,62 @@ class RemediationIntelligenceEngine:
         fid = f.finding_id
         refs = list(f.official_references)
 
+        if fid == "WEB-JS-SOURCEMAP-EXPOSED":
+            cfg = (
+                "`next.config.mjs`: `productionBrowserSourceMaps: false`"
+                if "nextjs" in tags
+                else "Matikan publikasi `.js.map` pada bundler produksi (Vite `build.sourcemap: false/'hidden'`, Webpack `devtool: false`) dan blokir `*.map` di reverse proxy/CDN."
+            )
+            return RemediationGuidance(
+                immediate_mitigation="Blokir akses HTTP ke berkas `*.js.map` pada konfigurasi CDN/reverse proxy (HTTP 404/403).",
+                permanent_remediation="Nonaktifkan publikasi source map di build produksi dan unggah `.map` hanya ke error monitoring privat bila diperlukan.",
+                defense_in_depth="Terapkan pemeriksaan artefak build di CI/CD agar tidak ada file `.map` yang ikut ter-deploy ke hosting publik.",
+                monitoring_and_detection="Pantau akses berulang terhadap path `*.map` pada log web/CDN.",
+                regression_prevention="Jalankan `aegis analyze` pasca-deploy untuk memverifikasi 0 source map publik terbuka.",
+                defensive_code_guidance=cfg,
+                target_stack_context=stack_label,
+                compatibility_and_service_impact="Nol dampak pada tampilan maupun fungsionalitas pengguna akhir; debugging error tetap dapat memakai source map privat.",
+                prerequisites=["Pastikan proses error tracking privat (mis. Sentry) menerima upload source map saat CI jika dipakai."],
+                rollback_procedure="Aktifkan kembali sementara hanya pada lingkungan staging/preview, bukan produksi.",
+                verification_criteria="Permintaan GET pasif ke URL `.js.map` mengembalikan HTTP 404/403.",
+                residual_risk="Sangat rendah setelah artefak `.map` dihapus dari hosting publik.",
+                official_references=refs or ["https://cwe.mitre.org/data/definitions/540.html"],
+            )
+
+        if fid == "WEB-ERROR-STACKTRACE-LEAK":
+            return RemediationGuidance(
+                immediate_mitigation="Nonaktifkan mode debug produksi (`APP_DEBUG=false`, `DEBUG=False`, `NODE_ENV=production`) segera pada environment server.",
+                permanent_remediation="Pasang global exception handler yang mengembalikan halaman error generik (404/500) ke publik sambil mencatat stack trace lengkap secara aman hanya di log server internal.",
+                defense_in_depth="Terapkan pemisahan konfigurasi environment (dev vs staging vs prod) melalui secret/config manager.",
+                monitoring_and_detection="Kirim error 500 ke sistem observabilitas internal (tanpa menampilkan detail ke respons HTTP).",
+                regression_prevention="Tambahkan smoke test pasca-deploy terhadap rute acak untuk memastikan tidak ada stack trace pada respons error.",
+                defensive_code_guidance="Produksi env: `APP_DEBUG=false` (Laravel) / `DEBUG=False` (Django/Flask) / `NODE_ENV=production` (Express/Next.js) + custom 404/500 page.",
+                target_stack_context=stack_label,
+                compatibility_and_service_impact="Aman; hanya mengubah tampilan halaman error agar tidak menampilkan detail teknis internal.",
+                prerequisites=["Pastikan server logging internal aktif agar tim developer tetap bisa melacak error."],
+                rollback_procedure="Kembalikan perubahan custom error page melalui Git (jangan aktifkan debug mode di produksi).",
+                verification_criteria="GET ke rute tak dikenal mengembalikan 404 bersih tanpa pola `Traceback`, `SQLSTATE`, `Whoops!`, atau stack trace.",
+                residual_risk="Sangat rendah.",
+                official_references=refs or ["https://owasp.org/Top10/A10_2025-Mishandling_of_Exceptional_Conditions/"],
+            )
+
+        if fid.startswith("DNS-SUBDOMAIN-TAKEOVER-RISK-"):
+            return RemediationGuidance(
+                immediate_mitigation=f"Hapus segera record DNS CNAME yang sudah tidak dipakai pada {dns_panel}.",
+                permanent_remediation="Terapkan proses dekomisioning DNS wajib: hapus seluruh record CNAME/A sebelum atau bersamaan dengan penghapusan layanan cloud/hosting.",
+                defense_in_depth="Gunakan atribut cookie `HostOnly` (tanpa `Domain=.domainutama`) agar subdomain tak terpercaya tidak bisa membaca cookie domain induk.",
+                monitoring_and_detection="Jadwalkan pemindaian Mode A AEGIS berkala untuk mendeteksi CNAME menggantung baru dari log Certificate Transparency.",
+                regression_prevention="Tambahkan checklist penghapusan DNS pada SOP penutupan campaign/staging subdomain.",
+                defensive_code_guidance=f"{dns_panel}: Hapus record CNAME pada `{f.affected_component.replace('DNS CNAME ', '')}` yang mengarah ke target NXDOMAIN.",
+                target_stack_context=stack_label,
+                compatibility_and_service_impact="Konfirmasi terlebih dahulu bahwa subdomain tersebut memang sudah tidak melayani trafik bisnis aktif.",
+                prerequisites=["Verifikasi dengan pemilik layanan/marketing bahwa subdomain sudah dinonaktifkan."],
+                rollback_procedure="Buat ulang record CNAME hanya setelah resource cloud sah aktif kembali di akun organisasi.",
+                verification_criteria="Kueri DNS CNAME pada subdomain terkait tidak lagi mengembalikan target NXDOMAIN yatim.",
+                residual_risk="Sangat rendah setelah CNAME dibersihkan.",
+                official_references=refs or ["https://cwe.mitre.org/data/definitions/284.html"],
+            )
+
         # 1. Duplicate SPF Record (RFC 7208 PermError) — tailored to ACTUAL client SPF includes!
         if fid == "DNS-SPF-MULTIPLE-PERMERROR":
             return RemediationGuidance(

@@ -501,6 +501,7 @@ class AegisFinding(BaseModel):
     residual_risk: str = "Risiko residual rendah setelah kontrol perbaikan terverifikasi."
     official_references: list[str] = Field(default_factory=list)
     additional_info_needed: str | None = None
+    external_verification_boundary: str = ""
     assessment_limitations: str = (
         "Temuan didasarkan pada bukti yang dapat diakses dalam ruang lingkup dan mode pengujian saat ini."
     )
@@ -540,6 +541,12 @@ class WebsiteProfile(BaseModel):
     observable_auth_mechanisms: list[str] = Field(default_factory=list)
     privacy_signals: list[str] = Field(default_factory=list)
     public_api_docs: list[str] = Field(default_factory=list)
+    # V9 URL-First Black-Box External Surface Telemetry
+    website_context: str = "Website Publik Umum"
+    crawled_urls: list[str] = Field(default_factory=list)
+    js_bundles_inspected: list[str] = Field(default_factory=list)
+    exposed_sourcemaps: list[str] = Field(default_factory=list)
+    dangling_cnames: list[str] = Field(default_factory=list)
     sources_consulted: list[str] = Field(default_factory=list)
     tool_statuses: list[ToolExecutionStatus] = Field(default_factory=list)
     limitations: list[str] = Field(default_factory=list)

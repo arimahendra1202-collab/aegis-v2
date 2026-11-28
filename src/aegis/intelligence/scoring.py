@@ -147,9 +147,33 @@ FINDING_CVSS_VECTORS: dict[str, tuple[str, str]] = {
         "CVSS:3.1/AV:N/AC:H/PR:N/UI:R/S:U/C:L/I:L/A:N",
         "AV:N/AC:H (memerlukan kompromi pihak ketiga/CDN terlebih dahulu), UI:R, C:L/I:L.",
     ),
-    "WEB-DEP-OUTDATED-JQUERY-": (
+    "WEB-DEP-OUTDATED-": (
         "CVSS:3.1/AV:N/AC:H/PR:N/UI:R/S:U/C:L/I:L/A:N",
         "AV:N/AC:H (indikasi versi — memerlukan alur input rentan pada aplikasi), UI:R, C:L/I:L.",
+    ),
+    "WEB-JS-EXPOSED-SECRET-": (
+        "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N",
+        "AV:N/AC:L/PR:N (kredensial terbaca langsung dari JS bundle publik di browser), C:H/I:H.",
+    ),
+    "WEB-JS-SOURCEMAP-EXPOSED": (
+        "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:N/A:N",
+        "AV:N/AC:L/PR:N (berkas .js.map dapat diunduh publik tanpa autentikasi), C:L.",
+    ),
+    "WEB-JS-TOKEN-IN-LOCALSTORAGE": (
+        "CVSS:3.1/AV:N/AC:H/PR:N/UI:R/S:U/C:L/I:L/A:N",
+        "AV:N/AC:H/UI:R (memerlukan celah XSS pada origin yang sama untuk membaca localStorage), C:L/I:L.",
+    ),
+    "WEB-ERROR-STACKTRACE-LEAK": (
+        "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:N/A:N",
+        "AV:N/AC:L/PR:N (stack trace/pesan internal tampil langsung pada respons error publik), C:L.",
+    ),
+    "DNS-SPF-LOOKUP-LIMIT-EXCEEDED": (
+        "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:L/A:N",
+        "AV:N/AC:L/PR:N (pelanggaran batas 10 DNS lookup RFC 7208 menyebabkan SPF PermError), I:L.",
+    ),
+    "DNS-SUBDOMAIN-TAKEOVER-RISK-": (
+        "CVSS:3.1/AV:N/AC:H/PR:N/UI:R/S:C/C:H/I:H/A:N",
+        "AV:N/AC:H/UI:R/S:C (indikasi dangling CNAME NXDOMAIN pada penyedia cloud berisiko), C:H/I:H.",
     ),
     "WEB-MIXED-CONTENT-SCRIPTS": (
         "CVSS:3.1/AV:N/AC:H/PR:N/UI:R/S:U/C:H/I:H/A:N",
@@ -272,7 +296,7 @@ def calibrate_finding_scoring(finding: AegisFinding) -> AegisFinding:
         updates["cvss_rationale"] = "Temuan bersifat INFORMATIONAL (best practice / defense-in-depth); tidak diberi skor CVSS."
 
     # 2. Transparent Confidence Calibration Formula (no arbitrary magic numbers)
-    if finding.finding_id.startswith(("WEB-HDR-", "WEB-CSP-", "WEB-COOKIE-", "WEB-HTTP-", "WEB-INFO-", "WEB-CORS-", "DNS-", "TLS-", "WEB-HYGIENE-", "WEB-SUPPLYCHAIN-", "WEB-MIXED-", "WEB-AUTH-FORM-", "ACTIVE-")):
+    if finding.finding_id.startswith(("WEB-HDR-", "WEB-CSP-", "WEB-COOKIE-", "WEB-HTTP-", "WEB-INFO-", "WEB-CORS-", "DNS-", "TLS-", "WEB-HYGIENE-", "WEB-SUPPLYCHAIN-", "WEB-MIXED-", "WEB-AUTH-FORM-", "WEB-JS-SOURCEMAP-", "WEB-JS-EXPOSED-SECRET-", "WEB-JS-BAAS-", "WEB-ERROR-STACKTRACE-", "ACTIVE-")):
         ev_type = "DIRECT_PROTOCOL_OR_DOM_OBSERVATION"
         base_score = 0.90
         fp_penalty = 0.02
@@ -280,7 +304,7 @@ def calibrate_finding_scoring(finding: AegisFinding) -> AegisFinding:
         ev_type = "DIRECT_STATIC_AST_OR_ADVISORY_MATCH"
         base_score = 0.88
         fp_penalty = 0.04 if finding.validation_status == FindingStatus.POTENTIAL else 0.02
-    elif finding.finding_id.startswith("WEB-DEP-OUTDATED-"):
+    elif finding.finding_id.startswith(("WEB-DEP-OUTDATED-", "WEB-JS-TOKEN-")):
         ev_type = "VERSION_SIGNATURE_HEURISTIC"
         base_score = 0.72
         fp_penalty = 0.12  # Version match != confirmed exploitability

@@ -129,3 +129,16 @@ Verifikasi langsung terhadap PyPI API (`DiscoveryEngine`) dan literatur keamanan
 | **`inspect-ai`** (UK AISI) | `v0.3.292` (PyPI live) | `MIT` | Harness evaluasi LLM penuh | **ADAPT PATTERN (Jangan Install)** | Metodologi pemisahan *held-out evaluation set*, skor objektif, dan reproduksibilitas lintas sesi diadaptasi langsung ke `src/aegis/benchmark/v7_lab.py`. |
 | **OWASP ASI06 & MemSentry / MINJA / MemoryDojo** | 2025–2026 Agentic Security Research | Standar / Literatur Terbuka | N/A (Arsitektur Kontrol Keamanan) | **IMPLEMENTASI PENUH (`integrity.py`)** | Memori persisten rentan terhadap *memory poisoning* (injeksi arahan berbahaya via konten web/dokumen). Diimplementasikan write-gatekeeper deterministik (`ACCEPT` / `REVIEW_DOWNGRADED` / `QUARANTINED`), stripping PII/secret, deteksi kontradiksi, kedaluwarsa (`SUPERSEDED`), dan point-in-time rollback via tabel `memory_history`. |
 
+---
+
+## 5. Riset Ekosistem 2025–2026 untuk AEGIS V9 (URL-First Black-Box External Security Posture & EASM)
+
+Evaluasi arsitektur EASM/ESPM terbuka (`OWASP Top 10:2025`, Mozilla HTTP Observatory, ProjectDiscovery `subfinder`/`httpx`/`katana`/`nuclei`, `can-i-take-over-xyz`) dan verifikasi live PyPI untuk kebutuhan **URL-First tanpa source code/SSH/admin**:
+
+| Kandidat / Referensi | Versi / Sumber | Lisensi SPDX | Keputusan V9 | Alasan Rekayasa Berbasis Bukti |
+|---|---|---|---|---|
+| **OWASP Top 10:2025 & EASM Stack (`Mozilla Observatory` / `katana` / `can-i-take-over-xyz`)** | 2025–2026 | MIT / MPL / Terbuka | **ADAPT PATTERN (`url_crawler.py`, `js_surface.py`, `passive_intel.py`)** | Diadaptasi secara 100% pasif & same-origin di Python murni (`httpx` + `bs4` + `dnspython`): multi-page crawl berbatas, inspeksi JS bundle & `.js.map`, deteksi BaaS Firebase/Supabase non-eksploitasi, kebocoran stack trace (OWASP A10:2025), SPF >10 lookup (RFC 7208), dan dangling CNAME takeover pasif — tanpa binary Go berat maupun risiko scan agresif tanpa izin. |
+| **`checkdmarc`** | `v6.0.4` (PyPI live) | `Apache-2.0` | **ADAPT PATTERN** | Logika batas 10 lookup SPF RFC 7208, MTA-STS, TLS-RPT, dan DNSSEC diadaptasi langsung ke `passive_intel.py` memanfaatkan `dnspython` yang sudah terpasang. |
+| **`cryptography` / `tldextract` / `python-whois`** | `v50.0.2` / `v5.4.0` / `v0.9.6` | `Apache-2.0/BSD/MIT` | **VERIFIED (Opsional)** | Lisensi permisif terverifikasi; sementara tidak menambah dependensi baru ke inti agar jejak RAM tetap <5 MB. |
+| **`sslyze`** | `v6.3.1` (PyPI live) | `AGPL` | **TETAP QUARANTINED** | Melanggar kebijakan lisensi permissive core; tetap menggunakan stdlib `ssl` pasif. |
+
