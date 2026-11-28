@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="utf-8" />
+  <title>Surat Otorisasi &amp; Aturan Main Audit Keamanan Siber (RoE)</title>
+  <style>
+    :root { --ink:#0f172a; --muted:#475569; --border:#cbd5e1; --bg:#f8fafc; --accent:#0369a1; }
+    * { box-sizing: border-box; }
+    body { font-family: 'Segoe UI', system-ui, -apple-system, sans-serif; color: var(--ink); background: #fff; margin: 0; padding: 28px; line-height: 1.5; font-size: 13.5px; }
+    .doc { max-width: 840px; margin: 0 auto; }
+    .header { border-bottom: 3px solid var(--ink); padding-bottom: 14px; margin-bottom: 18px; display: flex; justify-content: space-between; align-items: flex-end; }
+    .header h1 { margin: 0; font-size: 19px; letter-spacing: 0.3px; color: var(--ink); }
+    .header .sub { font-size: 12.5px; color: var(--muted); margin-top: 4px; }
+    .badge { background: #e0f2fe; color: var(--accent); border: 1px solid #7dd3fc; padding: 4px 10px; border-radius: 6px; font-weight: 700; font-size: 11px; }
+    .meta { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; background: var(--bg); border: 1px solid var(--border); border-radius: 8px; padding: 12px 14px; margin-bottom: 18px; font-size: 12.5px; }
+    h2 { font-size: 14.5px; color: var(--accent); border-bottom: 1px solid var(--border); padding-bottom: 4px; margin: 18px 0 8px; }
+    .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+    .box { border: 1px solid var(--border); border-radius: 8px; padding: 12px 14px; background: #fff; }
+    .box h3 { margin: 0 0 8px; font-size: 13px; color: var(--ink); }
+    .field { margin: 4px 0; font-size: 12.5px; }
+    table { width: 100%; border-collapse: collapse; margin: 8px 0 12px; font-size: 12.5px; }
+    th, td { border: 1px solid var(--border); padding: 7px 9px; text-align: left; vertical-align: top; }
+    th { background: var(--bg); font-weight: 700; }
+    ul, ol { margin: 6px 0 10px 20px; padding: 0; }
+    li { margin-bottom: 4px; }
+    .chk { display: inline-block; width: 14px; height: 14px; border: 1.5px solid var(--ink); text-align: center; line-height: 12px; font-size: 11px; font-weight: 700; margin-right: 6px; border-radius: 2px; }
+    .notice { background: #f0fdf4; border-left: 4px solid #16a34a; padding: 10px 14px; border-radius: 4px; margin: 10px 0; font-size: 12.5px; }
+    .warn { background: #fffbeb; border-left: 4px solid #d97706; padding: 10px 14px; border-radius: 4px; margin: 10px 0; font-size: 12.5px; }
+    .sig-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 28px; margin-top: 18px; break-inside: avoid; }
+    .sig-box { border: 1px solid var(--border); border-radius: 8px; padding: 14px; text-align: center; }
+    .sig-space { height: 64px; border-bottom: 1px dashed #94a3b8; margin: 12px 16px; }
+    @media print { body { padding: 10px; } }
+  </style>
+</head>
+<body>
+<div class="doc">
+  <div class="header">
+    <div>
+      <h1>SURAT OTORISASI &amp; ATURAN MAIN AUDIT KEAMANAN SIBER</h1>
+      <div class="sub">Authorization Contract &amp; Rules of Engagement (RoE) — Paket Full-Scope / Powerful (Mode A+B+C+D)</div>
+    </div>
+    <div class="badge">CONFIDENTIAL · RAHASIA KLIEN</div>
+  </div>
+
+  <div class="meta">
+    <div><strong>No. Engagement:</strong><br/>[eng-namaklien-2026-01]</div>
+    <div><strong>Tanggal:</strong><br/>[DD Bulan YYYY]</div>
+    <div><strong>Platform Audit:</strong><br/>PROJECT AEGIS V8 (Defensif)</div>
+  </div>
+
+  <h2>1. Identitas Para Pihak</h2>
+  <div class="grid-2">
+    <div class="box">
+      <h3>Pihak Pertama — Pemilik Sistem (Klien)</h3>
+      <div class="field"><strong>Perusahaan / Usaha:</strong> [PT / CV / Nama Usaha]</div>
+      <div class="field"><strong>Nama PIC:</strong> [Nama Pemilik / CTO / CISO]</div>
+      <div class="field"><strong>Jabatan:</strong> [Owner / Direktur / CTO]</div>
+      <div class="field"><strong>Email / WA Resmi:</strong> [email@klien.id / 08xx]</div>
+    </div>
+    <div class="box">
+      <h3>Pihak Kedua — Pelaksana Audit (Auditor)</h3>
+      <div class="field"><strong>Nama / Tim:</strong> [Nama Anda / Konsultan]</div>
+      <div class="field"><strong>Peran:</strong> Lead Defensive Security Auditor</div>
+      <div class="field"><strong>Kontak Darurat:</strong> [email / 08xx]</div>
+      <div class="field"><strong>Audit Trail:</strong> SHA-256 Hash Chain Aktif</div>
+    </div>
+  </div>
+
+  <h2>2. Pernyataan Otorisasi &amp; Ruang Lingkup Target (Tanpa Wildcard)</h2>
+  <p>Pihak Pertama menyatakan sebagai pemilik sah sistem berikut dan memberikan izin eksplisit kepada Pihak Kedua untuk melakukan audit keamanan defensif terbatas pada target di bawah ini:</p>
+  <table>
+    <thead>
+      <tr><th>Jenis Target</th><th>Alamat / Lokasi Eksplisit</th><th>Lingkungan</th><th>Catatan</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>Website / Domain Utama</td><td>[https://domainklien.id]</td><td>[Produksi / Staging]</td><td>[termasuk www.domainklien.id]</td></tr>
+      <tr><td>API / Subdomain</td><td>[https://api.domainklien.id]</td><td>[Staging / Produksi]</td><td>[opsional]</td></tr>
+      <tr><td>Endpoint Terbatas (Uji Tanpa Token)</td><td>[/api/admin/users, /dashboard]</td><td>[Staging / Produksi]</td><td>[GET tanpa kredensial]</td></tr>
+      <tr><td>Source Code / OpenAPI (Mode D)</td><td>[Repo Read-Only / openapi.yaml]</td><td>Lokal Terisolasi</td><td>[opsional — SAST/SCA]</td></tr>
+    </tbody>
+  </table>
+  <p><strong>Target Dikecualikan (Out-of-Scope):</strong> [mis. payment gateway pihak ketiga, server email, atau sistem lain di luar daftar di atas].</p>
+
+  <h2>3. Paket Mode Pengujian yang Disetujui</h2>
+  <p><span class="chk">&#10003;</span><strong>Mode A &amp; B — Passive Intelligence &amp; Deep Website Analysis:</strong> DNS publik (SPF, DMARC, CAA), CT, TLS/HTTPS, security headers (CSP, HSTS, XFO, XCTO, Referrer), atribut cookie, tech stack, SRI, hygiene, STRIDE &amp; CVSS v3.1.</p>
+  <p><span class="chk">&#10003;</span><strong>Mode C — Authorized Non-Destructive Active Verification (Powerful):</strong> Verifikasi aman terhadap CORS Dynamic Origin Reflection, metode HTTP (OPTIONS/TRACE), eksposur berkas sensitif (<code>/.env</code>, <code>/.git/HEAD</code>, actuator, OpenAPI) dengan redaksi secret otomatis, Cache-Control rute sensitif, &amp; akses tanpa token pada rute terbatas.</p>
+  <p><span class="chk">&#10003;</span><strong>Mode D — Deep Source Code, API &amp; Supply Chain Audit:</strong> SAST lokal Python (SQLi, Deserialization, Route tanpa AuthZ/IDOR, Command Injection, Bandit), JS/TS/React/Express (DOM XSS, exec, Express route auth), Gitleaks secret scan, OpenAPI linter, &amp; Syft/OSV SBOM.</p>
+
+  <h2>4. Jendela Waktu, Batas Laju &amp; Jaminan Non-Destruktif</h2>
+  <ul>
+    <li><strong>Jendela Aktif:</strong> [YYYY-MM-DD 00:00 WIB] s.d. [YYYY-MM-DD 23:59 WIB] · <strong>Batas Laju:</strong> maks. [20] permintaan/menit.</li>
+    <li><strong>Stop Conditions Otomatis:</strong> Dihentikan seketika jika terjadi lonjakan <code>HTTP 5xx</code>, <code>HTTP 429</code>, atau instruksi darurat Klien (<code>KILL_SWITCH</code>).</li>
+  </ul>
+  <div class="notice">
+    <strong>Jaminan Keamanan Layanan Klien:</strong> TIDAK ada DoS/DDoS atau beban berat, TIDAK ada penghapusan/perubahan data produksi, TIDAK ada pengambilan data pelanggan, dan TIDAK ada payload eksploitasi destruktif.
+  </div>
+
+  <h2>5. Kerahasiaan (NDA), Privasi Data &amp; Kejujuran Cakupan</h2>
+  <ul>
+    <li><strong>Kerahasiaan &amp; Redaksi Otomatis:</strong> Seluruh hasil temuan hanya untuk PIC resmi Klien. Nilai cookie, token, API key, dan <code>.env</code> otomatis disensor (<code>[REDACTED]</code>).</li>
+    <li><strong>Zero Kebocoran AI Eksternal &amp; Retensi:</strong> Pengiriman data klien ke LLM eksternal dinonaktifkan (<code>allow_external_llm: false</code>). Seluruh salinan data/kode Klien dihapus permanen dalam maksimal <strong>[30] hari</strong> pasca penyerahan laporan.</li>
+    <li><strong>Hasil &amp; Kejujuran Cakupan:</strong> Klien menerima <strong>Report A (Pemilik Bisnis)</strong> &amp; <strong>Report B (Teknis Developer)</strong> dalam format PDF lengkap dengan <strong>15-Domain Coverage Matrix</strong> (memisahkan area <code>ASSESSED</code> vs <code>NOT ASSESSED</code> secara transparan).</li>
+  </ul>
+
+  <div class="warn">
+    <strong>Persetujuan Digital Cepat (Email / WhatsApp Bisnis):</strong> Klien juga dapat menyetujui dokumen ini dengan membalas: <em>"Saya [Nama &amp; Jabatan] menyetujui Surat Otorisasi Audit nomor [eng-namaklien-2026-01] untuk target [domainklien.id] pada periode [tanggal]."</em>
+  </div>
+
+  <div class="sig-grid">
+    <div class="sig-box">
+      <strong>Pihak Pertama (Pemilik Sistem / Klien)</strong>
+      <div class="sig-space"></div>
+      <div><strong>[Nama Penanggung Jawab Klien]</strong></div>
+      <div style="color:var(--muted);font-size:12px;">[Jabatan &amp; Perusahaan]</div>
+    </div>
+    <div class="sig-box">
+      <strong>Pihak Kedua (Pelaksana Audit Keamanan)</strong>
+      <div class="sig-space"></div>
+      <div><strong>[Nama Anda]</strong></div>
+      <div style="color:var(--muted);font-size:12px;">Lead Defensive Security Auditor · AEGIS V8</div>
+    </div>
+  </div>
+</div>
+</body>
+</html>

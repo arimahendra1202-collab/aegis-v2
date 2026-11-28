@@ -228,9 +228,10 @@ def contract_init(
     host: Annotated[list[str] | None, typer.Option("--host", help="Host allowlist eksplisit (tanpa wildcard).")] = None,
     local_root: Annotated[list[str] | None, typer.Option("--local-root", help="Direktori lokal terotorisasi.")] = None,
     hours: Annotated[int, typer.Option("--hours", help="Durasi kontrak dalam jam.")] = 24,
+    active: Annotated[bool, typer.Option("--active", help="Sertakan izin Mode C `active_scan` (paket powerful/full-scope).")] = False,
     sandbox_localhost: Annotated[bool, typer.Option("--sandbox-localhost", help="Izinkan loopback 127.0.0.1/localhost.")] = False,
 ) -> None:
-    """Buat templat file AuthorizationContract (RoE) bertanda-tangan SHA-256 untuk Phase 10."""
+    """Buat templat file AuthorizationContract (RoE) bertanda-tangan SHA-256 untuk Phase 10 / Mode C+D."""
     contract, sha = create_contract_template(
         output_path,
         engagement_id=engagement_id,
@@ -240,6 +241,7 @@ def contract_init(
         allowed_local_roots=local_root or [],
         duration_hours=hours,
         sandbox_localhost_only=sandbox_localhost,
+        include_active=active,
     )
     console.print(
         Panel.fit(

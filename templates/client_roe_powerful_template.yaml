@@ -1,0 +1,63 @@
+# ==============================================================================
+# AEGIS V8 — AUTHORIZATION CONTRACT TEMPLATE (FULL-SCOPE / POWERFUL AUDIT)
+# ==============================================================================
+# Cara pakai cepat:
+# 1. Salin file ini ke data/roe_<namaklien>.yaml (folder data/ sudah di-.gitignore!)
+# 2. Ganti placeholder engagement_id, client_name, authorized_by, tanggal, host, & path lokal.
+# 3. Validasi 6-check Pre-Flight Gate:
+#      uv run aegis contract-validate data/roe_<namaklien>.yaml
+# 4. Eksekusi audit FULL-SCOPE (Mode A + B + C Active + D Source/API + PDF):
+#      uv run aegis analyze https://domainklien.id --contract data/roe_<namaklien>.yaml --active --source C:\path\repo --openapi C:\path\openapi.yaml --pdf
+# ==============================================================================
+
+engagement_id: eng-klien-powerful-001
+client_name: PT Klien Terotorisasi
+authorized_by: Nama Pemilik Sistem / CTO / CISO
+
+# Jendela waktu aktif (format ISO-8601 UTC; ingat WIB = UTC+7, wajib valid_until > valid_from)
+valid_from: "2026-11-28T00:00:00Z"
+valid_until: "2026-12-06T23:59:59Z"
+
+# Daftar hostname EKSPLISIT yang diizinkan (DILARANG pakai wildcard *!)
+allowed_hosts:
+  - domainklien.id
+  - www.domainklien.id
+
+# Path URL dasar yang diizinkan
+allowed_paths:
+  - /
+
+# Direktori lokal repositori / file OpenAPI klien untuk Mode D (kosongkan [] jika hanya audit web)
+allowed_local_roots: []
+
+# Seluruh metode defensif sah (Mode A + Mode B + Mode C Active Non-Destruktif + Mode D Deep SAST/SCA/API)
+allowed_methods:
+  - passive_intel
+  - passive_http
+  - deep_website_observe
+  - tls_inspect
+  - active_scan
+  - sast
+  - sca
+  - secret_scan
+  - iac_scan
+  - api_spec_lint
+
+# Batas laju permintaan aman (maksimal 20 req/menit agar tidak membebani server klien)
+max_requests_per_minute: 20
+
+# Kondisi penghentian otomatis demi keselamatan layanan produksi klien
+stop_conditions:
+  - http_5xx_burst
+  - http_429_rate_limit
+  - kill_switch_active
+
+# Set true HANYA untuk pengujian laboratorium lokal (127.0.0.1 / localhost)
+sandbox_localhost_only: false
+
+# Kebijakan privasi, anti-kebocoran ke LLM eksternal, & retensi penghapusan data klien
+data_handling:
+  confidentiality: CONFIDENTIAL
+  allow_external_llm: false
+  retention_days: 30
+  redact_secrets: true

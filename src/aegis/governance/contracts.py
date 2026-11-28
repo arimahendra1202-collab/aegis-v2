@@ -58,9 +58,23 @@ def create_contract_template(
     allowed_local_roots: list[str] | None = None,
     duration_hours: int = 24,
     sandbox_localhost_only: bool = False,
+    include_active: bool = False,
 ) -> tuple[AuthorizationContract, str]:
     """Generates a ready-to-sign AuthorizationContract YAML or JSON file."""
     now = datetime.now(UTC)
+    methods = [
+        "passive_intel",
+        "passive_http",
+        "deep_website_observe",
+        "tls_inspect",
+        "sast",
+        "sca",
+        "secret_scan",
+        "iac_scan",
+        "api_spec_lint",
+    ]
+    if include_active:
+        methods.insert(4, "active_scan")
     contract = AuthorizationContract(
         engagement_id=engagement_id,
         client_name=client_name,
@@ -70,14 +84,7 @@ def create_contract_template(
         allowed_hosts=allowed_hosts or [],
         allowed_paths=["/"],
         allowed_local_roots=allowed_local_roots or [],
-        allowed_methods=[
-            "passive_http",
-            "tls_inspect",
-            "sast",
-            "sca",
-            "secret_scan",
-            "api_spec_lint",
-        ],
+        allowed_methods=methods,
         max_requests_per_minute=20,
         sandbox_localhost_only=sandbox_localhost_only,
         data_handling=DataHandlingPolicy(
