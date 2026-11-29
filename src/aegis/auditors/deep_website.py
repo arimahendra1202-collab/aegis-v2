@@ -30,12 +30,16 @@ from aegis.governance.scope_guardian import AuthorizationScopeGuardian
 from aegis.models import (
     AegisFinding,
     AuthorizationContract,
+    CompletenessAssessment,
+    ComponentRelation,
     FindingStatus,
     OperationMode,
     RootCauseCategory,
     Severity,
     TechnologySignal,
     ToolExecutionStatus,
+    UrlCoverageEntry,
+    UrlCoverageStatus,
     WebsiteProfile,
 )
 
@@ -64,6 +68,9 @@ class DeepWebsiteAnalyzer:
         sandbox_localhost_only: bool = False,
         check_aux_files: bool = True,
         deep_url_crawl: bool = True,
+        max_pages: int = 30,
+        max_depth: int = 3,
+        max_scripts: int = 15,
     ) -> tuple[WebsiteProfile, list[AegisFinding]]:
         normalized_url = target_url if "://" in target_url else f"https://{target_url}"
         parsed = urlparse(normalized_url)
@@ -244,41 +251,81 @@ class DeepWebsiteAnalyzer:
         ) = self._analyze_html_and_stack(final_url, headers_lower, html_body)
         findings.extend(html_findings)
 
-        # 8. V9 URL-First Same-Origin Multi-Page Crawl + JS Bundle Secret/SourceMap/BaaS Posture
+        # 8. V10 URL-First Multi-Depth BFS Crawl, Complete URL Coverage Ledger, Header Drift & JS Surface
         website_context = "Website Profil / Informasi Publik"
         crawled_urls: list[str] = [final_url]
+        url_coverage_ledger: list[UrlCoverageEntry] = []
+        completeness_assessment: CompletenessAssessment | None = None
+        component_relations: list[ComponentRelation] = []
+        route_header_drift: list[str] = []
+        robots_disallowed_paths: list[str] = []
         js_bundles_inspected: list[str] = []
         exposed_sourcemaps: list[str] = []
+
         if deep_url_crawl and not is_antibot_challenge and html_body:
             t_crawl = time.perf_counter()
             existing_ids = {f.finding_id for f in findings}
             if any(fid.startswith("WEB-COOKIE-FLAGS-") for fid in existing_ids):
                 existing_ids.add("WEB-COOKIE-FLAGS")
-            crawl_res = self.url_crawler.crawl_and_inspect(
+            crawler = PassiveUrlCrawler(
+                self.guardian,
+                timeout=min(self.timeout, 6.0),
+                max_pages=max_pages,
+                max_depth=max_depth,
+            )
+            crawl_res = crawler.crawl_and_inspect(
                 final_url,
                 html_body,
+                root_headers=headers_lower,
+                root_cookies_count=len(set_cookies),
+                existing_findings=findings,
                 existing_finding_ids=existing_ids,
                 contract=contract,
                 sandbox_localhost_only=sandbox_localhost_only,
+                waf_or_challenge_detected=is_antibot_challenge,
             )
             website_context = str(crawl_res.get("website_context") or website_context)
             crawled_urls = list(crawl_res.get("crawled_urls") or [final_url])
+            url_coverage_ledger = list(crawl_res.get("url_coverage_ledger") or [])
+            completeness_assessment = crawl_res.get("completeness_assessment")
+            component_relations.extend(crawl_res.get("component_relations") or [])
+            route_header_drift = list(crawl_res.get("route_header_drift") or [])
+            robots_disallowed_paths = list(crawl_res.get("robots_disallowed_paths") or [])
+
+            # Propagate multi-page affected_urls back to root-level findings
+            affected_by_class: dict[str, list[str]] = dict(crawl_res.get("affected_urls_by_class") or {})
+            updated_root_findings: list[AegisFinding] = []
+            for f in findings:
+                cls_key = "WEB-COOKIE-FLAGS" if f.finding_id.startswith("WEB-COOKIE-FLAGS-") else f.finding_id
+                urls_hit = affected_by_class.get(cls_key) or f.affected_urls or [final_url]
+                updated_root_findings.append(f.model_copy(update={"affected_urls": urls_hit[:20]}))
+            findings = updated_root_findings
             findings.extend(crawl_res.get("findings") or [])
+
             crawl_ms = round((time.perf_counter() - t_crawl) * 1000, 1)
+            comp_lvl = completeness_assessment.completeness_level if completeness_assessment else "UNKNOWN"
             tool_statuses.append(
                 ToolExecutionStatus(
                     tool_name="url_first_passive_crawler",
                     status="OK",
-                    detail=f"{len(crawled_urls)} halaman same-origin dipindai; konteks={website_context}",
+                    detail=(
+                        f"{len(crawled_urls)} halaman same-origin dipindai (depth<={max_depth}, max={max_pages}); "
+                        f"kelengkapan={comp_lvl}; konteks={website_context}"
+                    ),
                     duration_ms=crawl_ms,
                 )
             )
-            sources.append(f"URL-First Passive Multi-Page Crawler ({len(crawled_urls)} halaman)")
+            sources.append(f"URL-First Multi-Depth BFS Crawler ({len(crawled_urls)} halaman, depth<={max_depth})")
 
             script_urls = list(crawl_res.get("script_urls") or [])
             if script_urls:
                 t_js = time.perf_counter()
-                js_res = self.js_analyzer.analyze_scripts(
+                js_analyzer = PublicJsSurfaceAnalyzer(
+                    self.guardian,
+                    timeout=min(self.timeout, 6.0),
+                    max_scripts=max_scripts,
+                )
+                js_res = js_analyzer.analyze_scripts(
                     final_url,
                     script_urls,
                     contract=contract,
@@ -286,6 +333,7 @@ class DeepWebsiteAnalyzer:
                 )
                 js_bundles_inspected = list(js_res.get("inspected") or [])
                 exposed_sourcemaps = list(js_res.get("exposed_sourcemaps") or [])
+                component_relations.extend(js_res.get("component_relations") or [])
                 findings.extend(js_res.get("findings") or [])
                 seen_tech_names = {t.name.lower() for t in tech_stack}
                 for ts in js_res.get("tech_signals") or []:
@@ -306,6 +354,50 @@ class DeepWebsiteAnalyzer:
                 )
                 if js_bundles_inspected:
                     sources.append(f"Public JS & SourceMap Surface Analyzer ({len(js_bundles_inspected)} bundle)")
+        elif is_antibot_challenge:
+            url_coverage_ledger = [
+                UrlCoverageEntry(
+                    url=final_url,
+                    status=UrlCoverageStatus.INACCESSIBLE_ERROR,
+                    http_status=status_code,
+                    depth=0,
+                    discovered_from="seed_url",
+                    reason=f"Tertahan anti-bot/WAF challenge (HTTP {status_code}).",
+                )
+            ]
+            completeness_assessment = CompletenessAssessment(
+                completeness_level="LIMITED_BY_BARRIER",
+                coverage_ratio=0.0,
+                discovered_total=1,
+                inspected_count=0,
+                inaccessible_count=1,
+                waf_or_challenge_detected=True,
+                reasons=[
+                    f"Halaman utama tertahan WAF/anti-bot challenge (HTTP {status_code}); konten aplikasi origin belum dapat diamati."
+                ],
+                next_actions_to_increase_coverage=[
+                    "Minta IP allowlist sementara dari pemilik sistem atau jalankan audit pada lingkungan staging."
+                ],
+            )
+        else:
+            url_coverage_ledger = [
+                UrlCoverageEntry(
+                    url=final_url,
+                    status=UrlCoverageStatus.INSPECTED,
+                    http_status=status_code,
+                    depth=0,
+                    discovered_from="seed_url",
+                    reason="Hanya 1 halaman utama yang diinspeksi (multi-page crawl nonaktif atau body non-HTML).",
+                )
+            ]
+            completeness_assessment = CompletenessAssessment(
+                completeness_level="PARTIAL_PUBLIC_SURFACE",
+                coverage_ratio=1.0,
+                discovered_total=1,
+                inspected_count=1,
+                reasons=["Hanya halaman awal yang diperiksa tanpa penelusuran sub-halaman."],
+                next_actions_to_increase_coverage=["Aktifkan `deep_url_crawl=True` untuk memetakan sub-halaman publik."],
+            )
 
         limitations.append(
             "Mode B hanya mengamati halaman publik dan aset JS yang disajikan ke browser tanpa melewati autentikasi; "
@@ -344,6 +436,11 @@ class DeepWebsiteAnalyzer:
             public_api_docs=public_api_docs,
             website_context=website_context,
             crawled_urls=crawled_urls,
+            url_coverage_ledger=url_coverage_ledger,
+            completeness_assessment=completeness_assessment,
+            component_relations=component_relations[:120],
+            route_header_drift=route_header_drift,
+            robots_disallowed_paths=robots_disallowed_paths,
             js_bundles_inspected=js_bundles_inspected,
             exposed_sourcemaps=exposed_sourcemaps,
             sources_consulted=sources,

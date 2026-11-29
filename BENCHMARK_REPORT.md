@@ -65,5 +65,24 @@ Menguji skenario nyata klien di mana operator **hanya memberikan 1 URL website**
 | **True Negative (Clean Hardened URL)** | — | **`0` false positives** | Situs hardened multi-halaman bersih menghasilkan `0` temuan non-INFO |
 | **8 Pertanyaan Akar Penyebab & QA-15 Anti-Fabrikasi** | 14 checks (tanpa guard fabrikasi backend) | **`15` checks (`PASS`) · Trap Fabrikasi Tertangkap (`YA`)** | 100% temuan mengisi `external_verification_boundary`; klaim path `/var/www/...` & tabel DB palsu diblokir `QA-15` |
 | **DNS EASM (RFC 7208 & Subdomain Takeover)** | Belum ada | **`SPF > 10` = `YA` · Dangling CNAME = `YA`** | Deteksi pasif murni (status `POTENTIAL`, 0 eksploitasi) |
-| **Biaya, Waktu & Memori** | `0 token` / `\$0.00` | **`0 token` / `\$0.00` · `1822.35 ms` · `4.61 MB` RAM** | 100% lokal Windows 11, tanpa Docker/GPU |
+| **Biaya, Waktu & Memori** | `0 token` / `\$0.00` | **`0 token` / `\$0.00` · `1847.48 ms` · `5.03 MB` RAM** | 100% lokal Windows 11, tanpa Docker/GPU |
+
+---
+
+## 4. Benchmark Website Modern Kompleks 37 URL AEGIS V10 (`bench-v10-complex-20261129-073123` — V9 1-Hop vs V10 Multi-Depth BFS)
+
+Menguji skenario website modern jauh lebih kompleks (hanya 1 URL input, 0 source code, 0 kontrak): 37 URL terdeteksi mencakup `<sitemapindex>`, pagination trap (`?page=1..12`), rantai 3-hop (`/` → `/portal` → `/portal/billing` → `/portal/billing/legacy-pay`), overflow depth-4, auth walls (`401`/`403`), error `500` stack trace, cross-origin external link, 3 JS chunk + `.js.map`, header drift antar-halaman, dan varian SPA thin shell:
+
+| Metrik Website Modern Kompleks (URL-Only) | AEGIS V9 Legacy (`max_pages=8`, `depth=1`) | AEGIS V10 Multi-Depth BFS (`max_pages=30`, `depth=3`) | Bukti Empiris |
+|---|---|---|---|
+| **Temuan & Halaman Diperiksa** | `1` temuan (`8` halaman) | **`14` temuan (`17` halaman)** | Kenaikan **14× temuan** karena menembus pagination trap & menjangkau depth 2–3 |
+| **Deteksi Celah Depth-3 (`/portal/billing/legacy-pay`)** | **`False`** (terpotong 1-hop) | **`True`** | Menemukan header drift, form password HTTP, cookie lemah, SRI, plus `checkout.chunk.js` di depth-2 |
+| **Complete URL Coverage Ledger (37 URL Terdeteksi)** | Tidak ada (URL gagal/skip dibuang diam-diam) | **`inspected=17`, `budget_skip=11`, `depth_skip=2`, `auth_401_403=3`, `err=1`, `out_of_scope=1`, `unsafe_static=2`** | 100% URL terdeteksi tercatat status dan alasannya |
+| **Cross-Page Header Drift & Korelasi V10** | Tidak terdeteksi | **`WEB-CONFIG-HEADER-DRIFT=True` · `CORR-08`, `CORR-09`, `CORR-10` aktif** | Menangkap inkonsistensi CSP/XFO/XCTO & korelasi lintas halaman/JS |
+| **3-Tier Root Cause Certainty** | Tidak terpisah eksplisit | **`PROVEN=11` · `HYPOTHESIS=2` · `UNKNOWABLE=1`** | Memisahkan fakta teramati, indikasi (`Lodash`/`localStorage`), dan tak-diketahui (`Supabase RLS`) |
+| **Completeness Self-Awareness (Budget Sempit `max=5` & SPA)** | Tidak sadar ketidaklengkapan | **`LIMITED_BY_BARRIER` (`uninspected=23`) & `SPA_THIN_SHELL=True`** | Sistem jujur melaporkan ketidaklengkapan & cara memperluas cakupan |
+| **Real Multi-Agent Wiring** | `master_orchestrator` jalan sesudah audit; output research tak terpakai | **`OrchestratorFirst=True` · `ResearchCorroborated=5` temuan** | Kill-switch memblokir pre-audit; standar OWASP/RFC & error guard aktif di RCA/Remediation |
+| **16-Check QA Gate (`QA-16-COMPLETENESS-HONESTY`)** | 15 checks | **`16` checks (`PASS`) · Overclaim Trap Caught (`True`)** | Memblokir klaim palsu `"100% seluruh URL diperiksa"` & laporan parsial tanpa disclosure |
+| **Biaya, Waktu & Memori** | — | **`0 token` / `\$0.00` · `3743.03 ms` · `5.46 MB` RAM** | 65/65 pytest PASS, 0 Ruff errors, 0 self-audit findings |
+
 

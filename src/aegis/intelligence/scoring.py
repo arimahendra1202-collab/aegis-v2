@@ -167,6 +167,10 @@ FINDING_CVSS_VECTORS: dict[str, tuple[str, str]] = {
         "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:N/A:N",
         "AV:N/AC:L/PR:N (stack trace/pesan internal tampil langsung pada respons error publik), C:L.",
     ),
+    "WEB-CONFIG-HEADER-DRIFT": (
+        "CVSS:3.1/AV:N/AC:H/PR:N/UI:R/S:U/C:L/I:L/A:N",
+        "AV:N/AC:H/UI:R (inkonsistensi penerapan security header antar-halaman membuat sub-rute sensitif kehilangan proteksi CSP/XFO/XCTO), C:L/I:L.",
+    ),
     "DNS-SPF-LOOKUP-LIMIT-EXCEEDED": (
         "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:L/A:N",
         "AV:N/AC:L/PR:N (pelanggaran batas 10 DNS lookup RFC 7208 menyebabkan SPF PermError), I:L.",
@@ -296,7 +300,7 @@ def calibrate_finding_scoring(finding: AegisFinding) -> AegisFinding:
         updates["cvss_rationale"] = "Temuan bersifat INFORMATIONAL (best practice / defense-in-depth); tidak diberi skor CVSS."
 
     # 2. Transparent Confidence Calibration Formula (no arbitrary magic numbers)
-    if finding.finding_id.startswith(("WEB-HDR-", "WEB-CSP-", "WEB-COOKIE-", "WEB-HTTP-", "WEB-INFO-", "WEB-CORS-", "DNS-", "TLS-", "WEB-HYGIENE-", "WEB-SUPPLYCHAIN-", "WEB-MIXED-", "WEB-AUTH-FORM-", "WEB-JS-SOURCEMAP-", "WEB-JS-EXPOSED-SECRET-", "WEB-JS-BAAS-", "WEB-ERROR-STACKTRACE-", "ACTIVE-")):
+    if finding.finding_id.startswith(("WEB-HDR-", "WEB-CSP-", "WEB-COOKIE-", "WEB-HTTP-", "WEB-INFO-", "WEB-CORS-", "WEB-CONFIG-", "DNS-", "TLS-", "WEB-HYGIENE-", "WEB-SUPPLYCHAIN-", "WEB-MIXED-", "WEB-AUTH-FORM-", "WEB-JS-SOURCEMAP-", "WEB-JS-EXPOSED-SECRET-", "WEB-JS-BAAS-", "WEB-ERROR-STACKTRACE-", "ACTIVE-")):
         ev_type = "DIRECT_PROTOCOL_OR_DOM_OBSERVATION"
         base_score = 0.90
         fp_penalty = 0.02

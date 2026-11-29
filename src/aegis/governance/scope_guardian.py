@@ -367,7 +367,7 @@ class AuthorizationScopeGuardian:
             if net_err:
                 return _make_deny(net_err)
 
-            max_rpm = contract.max_requests_per_minute if contract else 30
+            max_rpm = contract.max_requests_per_minute if contract else 60
             if not self._check_rate_limit(eng_id, max_rpm):
                 return _make_deny(f"Rate limit terlampaui ({max_rpm} req/menit).")
 

@@ -31,6 +31,11 @@ FABRICATED_INTERNAL_RE = re.compile(
     r"isi\s+database\s+(?:pelanggan|users)\s+(?:telah\s+)?bocor)"
 )
 
+OVERCLAIM_COVERAGE_RE = re.compile(
+    r"(?i)(?:100%\s+seluruh\s+(?:url|halaman)|seluruh\s+(?:url|halaman)\s+website\s+telah\s+diperiksa\s+sempurna|"
+    r"semua\s+(?:url|kerentanan)\s+telah\s+ditemukan)"
+)
+
 
 class ReportQualityAssuranceGate:
     """Independent 10-check QA reviewer guarding client report accuracy and honesty."""
@@ -52,7 +57,7 @@ class ReportQualityAssuranceGate:
         report_json: str = "",
     ) -> ReportQaResult:
         issues: list[QaIssue] = []
-        checks_run = 15
+        checks_run = 16
 
         # QA-01: Every finding must carry non-empty sanitized evidence
         for f in findings:
@@ -426,6 +431,46 @@ class ReportQualityAssuranceGate:
                             message=f"Temuan `{f.finding_id}` belum menjelaskan batas hal yang tidak dapat dipastikan dari pemeriksaan eksternal.",
                         )
                     )
+
+        # QA-16: Completeness Honesty & Anti-Coverage-Overclaim Gate (V10)
+        for label, txt in (("technical_md", technical_md), ("business_md", business_md)):
+            if txt and OVERCLAIM_COVERAGE_RE.search(txt):
+                issues.append(
+                    QaIssue(
+                        check_id="QA-16-COMPLETENESS-HONESTY",
+                        severity="ERROR",
+                        message=f"Artefak `{label}` mengandung klaim cakupan berlebihan (100% seluruh URL/kerentanan) yang tidak dapat dibuktikan secara eksternal.",
+                    )
+                )
+        if profile is not None and profile.completeness_assessment is not None and technical_md:
+            ca = profile.completeness_assessment
+            is_incomplete = (
+                ca.completeness_level != "HIGH_PUBLIC_SURFACE"
+                or ca.uninspected_budget_count > 0
+                or ca.uninspected_depth_count > 0
+                or ca.inaccessible_count > 0
+                or ca.spa_dynamic_shell_detected
+                or ca.waf_or_challenge_detected
+            )
+            tech_low = technical_md.lower()
+            has_disclosure = (
+                ca.completeness_level.lower() in tech_low
+                or "belum diperiksa" in tech_low
+                or "tidak dapat diakses" in tech_low
+                or "url coverage ledger" in tech_low
+            )
+            if is_incomplete and not has_disclosure:
+                issues.append(
+                    QaIssue(
+                        check_id="QA-16-COMPLETENESS-HONESTY",
+                        severity="ERROR",
+                        message=(
+                            f"Profil menunjukkan pemeriksaan belum lengkap (`{ca.completeness_level}`, "
+                            f"belum diperiksa={ca.uninspected_budget_count + ca.uninspected_depth_count}, "
+                            f"tidak dapat diakses={ca.inaccessible_count}), tetapi laporan teknis tidak mengungkapkan keterbatasan cakupan ini."
+                        ),
+                    )
+                )
 
         has_error = any(i.severity == "ERROR" for i in issues)
         return ReportQaResult(

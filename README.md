@@ -1,9 +1,9 @@
-# PROJECT AEGIS V9
-**URL-First Black-Box External Security Posture Intelligence, Multi-Page/JS/SourceMap/DNS-EASM & Adaptive Multi-Agent Platform**
+# PROJECT AEGIS V10
+**URL-First Multi-Depth Black-Box Security Posture, Complete URL Coverage Honesty, 3-Tier Root Cause Certainty & Adaptive Multi-Agent Platform**
 
-> **URL-FIRST · RESEARCH FIRST · REUSE FIRST · ADAPT FIRST · EVIDENCE-BOUND · CONTINUOUSLY LEARN**
+> **URL-FIRST · COVERAGE-HONEST · RESEARCH FIRST · REUSE FIRST · EVIDENCE-BOUND · CONTINUOUSLY LEARN**
 
-AEGIS V9 (`v0.9.0`) dirancang khusus untuk skenario nyata konsultan keamanan di mana klien **cukup memberikan URL website** (tanpa source code, akses database, SSH, maupun akun admin). Dari satu URL saja, AEGIS secara mandiri menjalankan Mode A + Mode B (DNS/SPF-depth/DMARC/CAA/Dangling CNAME, TLS, Same-Origin Multi-Page Crawl, Public JS Bundle Secret/SourceMap/BaaS Posture, A10:2025 Stack Trace Leak, 8-Question Black-Box Root Cause, 15-Check Anti-Fabrication QA Gate, & 3-Report System) sambil tetap mempertahankan Mode C/D sebagai fasilitas tambahan berotorisasi, 16 agent fungsional (`0` overlap), memori 8 lapis anti OWASP ASI06, dan hemat resource (`0 token` / `\$0.00` di Tier 0, Windows 11, <5 MB RAM).
+AEGIS V10 (`v0.10.0`) dirancang khusus untuk skenario nyata konsultan keamanan di mana klien **cukup memberikan URL website** (tanpa source code, akses database, SSH, maupun akun admin). Dari satu URL saja, AEGIS menjalankan Mode A + Mode B (DNS/SPF-depth/DMARC/CAA/Dangling CNAME, TLS, **Multi-Depth Priority BFS Crawler** `--max-pages 30 --max-depth 3` anti-pagination-trap, **Complete 7-Status URL Coverage Ledger**, **Completeness Self-Awareness**, Cross-Page Header Drift, Component Relation Graph, Public JS Bundle Secret/SourceMap/BaaS Posture, **3-Tier Root Cause Certainty** `PROVEN_OBSERVABLE` / `INDICATIVE_HYPOTHESIS` / `UNKNOWABLE_EXTERNALLY`, **16-Check QA Gate** `QA-16-COMPLETENESS-HONESTY`, & 3-Report System) sambil mempertahankan Mode C/D sebagai fasilitas tambahan berotorisasi, 16 agent fungsional (`0` overlap), memori 8 lapis anti OWASP ASI06, dan hemat resource (`0 token` / `\$0.00` di Tier 0, Windows 11, ~5.5 MB RAM).
 
 ---
 

@@ -316,7 +316,7 @@ class V9UrlFirstBenchmarkLab:
                     all_findings_have_external_boundary=all(
                         bool((f.external_verification_boundary or "").strip()) for f in v9_findings
                     ),
-                    qa_15_passed_on_real_run=bool(qa.get("passed")) and int(qa.get("checks_run", 0)) == 15,
+                    qa_15_passed_on_real_run=bool(qa.get("passed")) and int(qa.get("checks_run", 0)) >= 15,
                     qa_15_caught_fabricated_backend_trap=qa15_caught,
                     spf_lookup_limit_detected=spf_cnt > 10,
                     dangling_cname_takeover_detected=bool(dangling_list) and len(dangling_findings) == 1,

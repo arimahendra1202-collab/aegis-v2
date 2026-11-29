@@ -20,10 +20,11 @@ from urllib.parse import urljoin, urlparse
 import httpx
 
 from aegis.governance.sanitizer import UntrustedDataSanitizer
-from aegis.governance.scope_guardian import AuthorizationScopeGuardian
+from aegis.governance.scope_guardian import AuthorizationScopeGuardian, ScopeViolationError
 from aegis.models import (
     AegisFinding,
     AuthorizationContract,
+    ComponentRelation,
     FindingStatus,
     OperationMode,
     RootCauseCategory,
@@ -64,7 +65,7 @@ class PublicJsSurfaceAnalyzer:
         guardian: AuthorizationScopeGuardian,
         *,
         timeout: float = 6.0,
-        max_scripts: int = 8,
+        max_scripts: int = 15,
         max_bytes: int = 512_000,
     ) -> None:
         self.guardian = guardian
@@ -89,6 +90,7 @@ class PublicJsSurfaceAnalyzer:
         api_routes: list[str] = []
         inspected: list[str] = []
         sourcemaps_exposed: list[str] = []
+        component_relations: list[ComponentRelation] = []
         seen_findings: set[str] = set()
 
         # Check outdated library version hints even on CDN URLs (no download required!)
@@ -153,6 +155,7 @@ class PublicJsSurfaceAnalyzer:
                 "exposed_sourcemaps": sourcemaps_exposed,
                 "api_routes": api_routes,
                 "tech_signals": tech_signals,
+                "component_relations": component_relations,
                 "findings": findings,
             }
 
@@ -162,14 +165,19 @@ class PublicJsSurfaceAnalyzer:
             headers={"User-Agent": "AEGIS-V9-UrlFirst-PassiveAnalyzer/0.9"},
         ) as client:
             for js_url in same_origin_scripts[: self.max_scripts]:
-                self.guardian.authorize(
-                    contract=contract,
-                    target=js_url,
-                    method="deep_website_observe",
-                    capability_id=CAPABILITY_ID,
-                    mode=OperationMode.MODE_B_DEEP_WEBSITE,
-                    sandbox_localhost_only=sandbox_localhost_only,
-                )
+                try:
+                    self.guardian.authorize(
+                        contract=contract,
+                        target=js_url,
+                        method="deep_website_observe",
+                        capability_id=CAPABILITY_ID,
+                        mode=OperationMode.MODE_B_DEEP_WEBSITE,
+                        sandbox_localhost_only=sandbox_localhost_only,
+                    )
+                except ScopeViolationError as exc:
+                    if "rate limit" in str(exc).lower():
+                        break
+                    raise
                 try:
                     resp = client.get(js_url)
                 except httpx.HTTPError:
@@ -241,6 +249,14 @@ class PublicJsSurfaceAnalyzer:
                                         sm_json = json.loads(sm_body)
                                         if isinstance(sm_json, dict) and "sources" in sm_json:
                                             sourcemaps_exposed.append(sm_url)
+                                            component_relations.append(
+                                                ComponentRelation(
+                                                    source_component=js_url,
+                                                    relation_type="SCRIPT_EXPOSES_SOURCEMAP",
+                                                    target_component=sm_url,
+                                                    security_note=f"Exposes {len(sm_json.get('sources') or [])} original source files",
+                                                )
+                                            )
                                             fid = "WEB-JS-SOURCEMAP-EXPOSED"
                                             if fid not in seen_findings:
                                                 seen_findings.add(fid)
@@ -357,6 +373,14 @@ class PublicJsSurfaceAnalyzer:
                     route = m_api.group(1)
                     if route not in api_routes and len(api_routes) < 25:
                         api_routes.append(route)
+                        component_relations.append(
+                            ComponentRelation(
+                                source_component=js_url,
+                                relation_type="SCRIPT_CALLS_API",
+                                target_component=route,
+                                security_note="API endpoint referenced in client JS bundle",
+                            )
+                        )
 
                 if LOCALSTORAGE_TOKEN_RE.search(body):
                     fid = "WEB-JS-TOKEN-IN-LOCALSTORAGE"
@@ -393,5 +417,6 @@ class PublicJsSurfaceAnalyzer:
             "exposed_sourcemaps": sourcemaps_exposed,
             "api_routes": api_routes,
             "tech_signals": tech_signals,
+            "component_relations": component_relations,
             "findings": findings,
         }

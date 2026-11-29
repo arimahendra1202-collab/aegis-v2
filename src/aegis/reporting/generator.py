@@ -124,6 +124,17 @@ BUSINESS_OWNER_HTML_TEMPLATE = (
     <p><strong>Domain:</strong> <code>{{ profile.domain }}</code> | <strong>Alamat Aktif:</strong> <code>{{ profile.final_url }}</code> (HTTP {{ profile.http_status }})</p>
     <p><strong>Gembok Enkripsi (HTTPS/TLS):</strong> {{ profile.tls_summary.get('protocol_version', 'N/A') }} | <strong>Pengalihan Otomatis ke HTTPS:</strong> {{ 'Aktif' if profile.http_to_https_enforced else 'Perlu Dicek' }}</p>
     <p><strong>Teknologi Teramati:</strong> {% for t in profile.tech_stack %}<span class="badge" style="background:#e2e8f0">{{ t.name }}{% if t.version %} {{ t.version }}{% endif %}</span>{% else %}Belum teridentifikasi{% endfor %}</p>
+    {% if profile.completeness_assessment %}
+    <div class="analogy">
+      <strong>Transparansi Cakupan Halaman (<code>{{ profile.completeness_assessment.completeness_level }}</code>):</strong>
+      Diperiksa <strong>{{ profile.completeness_assessment.inspected_count }}</strong> halaman publik
+      dari {{ profile.completeness_assessment.discovered_total }} URL terdeteksi
+      (belum diperiksa batas crawl: {{ profile.completeness_assessment.uninspected_budget_count + profile.completeness_assessment.uninspected_depth_count }},
+      butuh login/error: {{ profile.completeness_assessment.inaccessible_count }},
+      luar domain: {{ profile.completeness_assessment.out_of_scope_count }}).
+      {% if profile.completeness_assessment.reasons %} {{ profile.completeness_assessment.reasons[0] }}{% endif %}
+    </div>
+    {% endif %}
   </div>
   {% endif %}
 
@@ -245,6 +256,23 @@ TECHNICAL_HTML_TEMPLATE = (
     </p>
     <p><strong>TLS:</strong> {{ profile.tls_summary }}</p>
     <p><strong>Sumber Informasi:</strong> {{ profile.sources_consulted|join(', ') }}</p>
+    {% if profile.completeness_assessment %}
+    <h4>Completeness Self-Awareness &amp; URL Coverage Ledger</h4>
+    <p>
+      <span class="badge st-{{ 'OK' if profile.completeness_assessment.completeness_level == 'HIGH_PUBLIC_SURFACE' else 'SKIPPED' }}">{{ profile.completeness_assessment.completeness_level }}</span>
+      <strong>Rasio Cakupan Publik Teramati:</strong> {{ (profile.completeness_assessment.coverage_ratio * 100)|round(1) }}% |
+      <strong>Diperiksa:</strong> {{ profile.completeness_assessment.inspected_count }} |
+      <strong>Belum Diperiksa (Budget/Depth):</strong> {{ profile.completeness_assessment.uninspected_budget_count }}/{{ profile.completeness_assessment.uninspected_depth_count }} |
+      <strong>Tidak Dapat Diakses (401/403/Error):</strong> {{ profile.completeness_assessment.inaccessible_count }} |
+      <strong>Di Luar Cakupan (External):</strong> {{ profile.completeness_assessment.out_of_scope_count }}
+    </p>
+    {% if profile.completeness_assessment.reasons %}
+    <ul>{% for r in profile.completeness_assessment.reasons %}<li>{{ r }}</li>{% endfor %}</ul>
+    {% endif %}
+    {% if profile.route_header_drift %}
+    <p><strong>Cross-Page Header Drift:</strong> {{ profile.route_header_drift|join(' | ') }}</p>
+    {% endif %}
+    {% endif %}
     {% if profile.tool_statuses %}
     <h4>Status Eksekusi Tools (Membedakan OK vs SKIPPED vs FAILED)</h4>
     <table><thead><tr><th>Tool</th><th>Status</th><th>Detail</th><th>Durasi</th></tr></thead><tbody>
@@ -276,7 +304,7 @@ TECHNICAL_HTML_TEMPLATE = (
       {% if f.cvss_score is not none %}<span class="badge" style="background:#f1f5f9">CVSS v3.1: {{ f.cvss_score }}</span>{% endif %}
     </div>
     <h3>{{ loop.index }}. [{{ f.finding_id }}] {{ f.title }}</h3>
-    <p><strong>Komponen Terdampak:</strong> <code>{{ f.affected_component }}</code> | <strong>Kontrol Gagal:</strong> {{ f.failed_security_control }}</p>
+    <p><strong>Komponen Terdampak:</strong> <code>{{ f.affected_component }}</code>{% if f.affected_urls|length > 1 %} (<em>teramati pada {{ f.affected_urls|length }} URL</em>){% endif %} | <strong>Kontrol Gagal:</strong> {{ f.failed_security_control }}</p>
     {% if f.cvss_vector %}
     <p><strong>CVSS v3.1 Vector:</strong> <code>{{ f.cvss_vector }}</code> ({{ f.cvss_score }}) — <em>{{ f.cvss_rationale }}</em></p>
     {% elif f.cvss_rationale %}
@@ -287,7 +315,7 @@ TECHNICAL_HTML_TEMPLATE = (
     {% endif %}
     <p><strong>Deskripsi Masalah:</strong> {{ f.problem_description }}</p>
     <p><strong>Bukti Teknis (Tersanitasi):</strong></p><pre>{{ f.sanitized_evidence }}</pre>
-    <p><strong>Analisis Akar Penyebab ({{ f.root_cause_category.value }}, keyakinan {{ (f.root_cause_confidence*100)|int }}%):</strong> {{ f.root_cause }}</p>
+    <p><strong>Analisis Akar Penyebab ({{ f.root_cause_category.value }} | kepastian: <code>{{ f.root_cause_certainty.value }}</code> | keyakinan {{ (f.root_cause_confidence*100)|int }}%):</strong> {{ f.root_cause }}</p>
     <p><strong>Skenario Risiko Konseptual:</strong> {{ f.conceptual_risk_scenario }}</p>
     <p><strong>Dampak Pengguna:</strong> {{ f.user_impact }} | <strong>Dampak Perusahaan:</strong> {{ f.business_impact }}</p>
     <p><strong>Hubungan dengan Kelemahan Lain:</strong> {{ f.related_finding_ids|join(', ') if f.related_finding_ids else 'Tidak ada korelasi langsung' }}</p>
@@ -741,12 +769,45 @@ class ReportGenerator:
                         for t in profile.tech_stack
                     )
                 )
-            if profile.tool_statuses:
+            lines.extend(
+                [
+                    f"- **Konteks Website Teridentifikasi:** {profile.website_context}",
+                    f"- **Cakupan URL-First Black-Box:** `{len(profile.crawled_urls)}` halaman same-origin dipindai | `{len(profile.js_bundles_inspected)}` bundle JS publik diperiksa | `{len(profile.exposed_sourcemaps)}` source map terbuka | `{len(profile.dangling_cnames)}` dangling CNAME",
+                ]
+            )
+            if profile.completeness_assessment:
+                ca = profile.completeness_assessment
                 lines.extend(
                     [
                         "",
-                        f"- **Konteks Website Teridentifikasi:** {profile.website_context}",
-                        f"- **Cakupan URL-First Black-Box:** `{len(profile.crawled_urls)}` halaman same-origin dipindai | `{len(profile.js_bundles_inspected)}` bundle JS publik diperiksa | `{len(profile.exposed_sourcemaps)}` source map terbuka | `{len(profile.dangling_cnames)}` dangling CNAME",
+                        "### Completeness Self-Awareness & URL Coverage Ledger",
+                        f"- **Status Kelengkapan:** `{ca.completeness_level}` (rasio cakupan permukaan publik teramati: `{ca.coverage_ratio:.1%}`)",
+                        f"- **Rincian URL Terdeteksi ({ca.discovered_total} total):** `INSPECTED={ca.inspected_count}` | `NOT_INSPECTED_BUDGET={ca.uninspected_budget_count}` | `NOT_INSPECTED_DEPTH={ca.uninspected_depth_count}` | `INACCESSIBLE={ca.inaccessible_count}` | `OUT_OF_SCOPE={ca.out_of_scope_count}` | `SKIPPED={ca.skipped_count}`",
+                        f"- **Indikator Penghalang:** `SPA_THIN_SHELL={ca.spa_dynamic_shell_detected}` | `WAF_CHALLENGE={ca.waf_or_challenge_detected}`",
+                    ]
+                )
+                for r in ca.reasons:
+                    lines.append(f"  - {r}")
+                if ca.next_actions_to_increase_coverage:
+                    lines.append("- **Langkah Memperluas Cakupan:** " + "; ".join(ca.next_actions_to_increase_coverage))
+                not_insp = [e for e in profile.url_coverage_ledger if e.status.value != "INSPECTED"][:10]
+                if not_insp:
+                    lines.extend(
+                        [
+                            "",
+                            "| Sample URL (Non-Inspected / Barrier / Out-of-Scope) | Status | Depth | Keterangan |",
+                            "| :--- | :---: | :---: | :--- |",
+                        ]
+                    )
+                    for e in not_insp:
+                        lines.append(f"| `{e.url[:80]}` | `{e.status.value}` | {e.depth} | {e.reason} |")
+            if profile.route_header_drift:
+                lines.append("- **Cross-Page Security Header Drift:** " + " | ".join(profile.route_header_drift))
+            if profile.component_relations:
+                lines.append(f"- **Graf Relasi Komponen Antar-Halaman/JS/API:** `{len(profile.component_relations)}` relasi terpetakan")
+            if profile.tool_statuses:
+                lines.extend(
+                    [
                         "",
                         "### Status Eksekusi Tools",
                         "| Tool | Status | Detail | Durasi |",
@@ -776,13 +837,14 @@ class ReportGenerator:
                     f"### {idx}. [{f.severity.value}] {f.title}",
                     f"1. **Finding ID:** `{f.finding_id}`",
                     f"2. **Nama Kelemahan:** {f.title}",
-                    f"3. **Komponen Terdampak:** `{f.affected_component}`",
+                    f"3. **Komponen Terdampak:** `{f.affected_component}`"
+                    + (f" *(teramati pada {len(f.affected_urls)} URL)*" if len(f.affected_urls) > 1 else ""),
                     f"4. **Severity & CVSS v3.1:** `{f.severity.value}` | CVSS: {cvss_txt}",
                     f"5. **Confidence Level (Terkalibrasi):** {conf_txt}",
                     f"6. **Status Validasi / Patch:** `{f.validation_status.value}` / `{f.patch_status.value}`",
                     f"7. **Bukti Teknis Tersanitasi:** `{f.sanitized_evidence}`",
                     f"8. **Deskripsi Masalah:** {f.problem_description or f.title}",
-                    f"9. **Analisis Akar Penyebab:** [{f.root_cause_category.value}, keyakinan {int(f.root_cause_confidence * 100)}%] {f.root_cause}",
+                    f"9. **Analisis Akar Penyebab:** [{f.root_cause_category.value} | kepastian: `{f.root_cause_certainty.value}` | keyakinan {int(f.root_cause_confidence * 100)}%] {f.root_cause}",
                     f"10. **Skenario Risiko Konseptual:** {f.conceptual_risk_scenario or 'N/A'}",
                     f"11. **Potensi Dampak Pengguna:** {f.user_impact}",
                     f"12. **Potensi Dampak Perusahaan:** {f.business_impact}",
@@ -923,6 +985,19 @@ class ReportGenerator:
                     f"> **Analisis Konteks Bisnis (Tim AI Paralel):** {ctx['host_ai_meta']['additional_business_summary']}",
                 ]
             )
+        profile_a: WebsiteProfile | None = ctx["profile"]
+        if profile_a and profile_a.completeness_assessment:
+            ca_a = profile_a.completeness_assessment
+            lines.extend(
+                [
+                    "",
+                    f"> **Transparansi Cakupan Pemeriksaan (`{ca_a.completeness_level}`):** "
+                    f"AEGIS memeriksa `{ca_a.inspected_count}` halaman publik dari `{ca_a.discovered_total}` URL yang terdeteksi "
+                    f"(belum diperiksa batas crawl: `{ca_a.uninspected_budget_count + ca_a.uninspected_depth_count}`, "
+                    f"butuh login/error: `{ca_a.inaccessible_count}`, luar domain: `{ca_a.out_of_scope_count}`). "
+                    + (ca_a.reasons[0] if ca_a.reasons else ""),
+                ]
+            )
         lines.extend(
             [
                 "",
@@ -1012,10 +1087,39 @@ class ReportGenerator:
             for iss in qa.issues:
                 lines.append(f"  - `[{iss.check_id} | {iss.severity}]` {iss.message}")
 
-        lines.extend(["", "## 2. Telemetri Multi-Agent"])
+        lines.extend(["", "## 2. Telemetri Multi-Agent (Partisipasi Aktual dari 16 Agent)"])
         if ctx["agent_telemetry"]:
+            exec_ids = [row["agent_id"] for row in ctx["agent_telemetry"]]
+            all_16 = [
+                "master_orchestrator",
+                "autonomous_research",
+                "autonomous_discovery",
+                "skill_acquisition",
+                "repository_adaptation",
+                "tool_builder",
+                "supply_chain_security",
+                "scope_guardian",
+                "security_audit",
+                "finding_validation",
+                "root_cause_analysis",
+                "remediation",
+                "benchmark_evaluation",
+                "continuous_learning",
+                "continuous_upgrade",
+                "professional_reporting",
+            ]
+            # Note: professional_reporting & continuous_learning run right here / immediately after report generation
+            implicit_active = set(exec_ids) | {"professional_reporting", "continuous_learning"}
+            standby_ids = [a for a in all_16 if a not in implicit_active]
+            lines.append(
+                f"- **Agent Aktif pada Sesi Ini ({len(implicit_active)}/16):** `{', '.join(sorted(implicit_active))}`"
+            )
+            lines.append(
+                f"- **Agent On-Demand / Governance / Mode-D yang Tidak Dijalankan ({len(standby_ids)}/16):** `{', '.join(standby_ids)}`"
+            )
             lines.extend(
                 [
+                    "",
                     "| Agent ID | Status | Tier | Durasi | Tokens | Ringkasan |",
                     "| :--- | :---: | :--- | :---: | :---: | :--- |",
                 ]

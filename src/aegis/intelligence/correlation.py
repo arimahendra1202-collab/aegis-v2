@@ -214,6 +214,75 @@ class RiskCorrelationEngine:
                 )
             )
 
+        # 8. Missing/Weak CSP + JWT/Auth Token in Browser localStorage (V10 URL-First Correlation)
+        ls_tok_ids = _ids_matching(("WEB-JS-TOKEN-IN-LOCALSTORAGE",))
+        if csp_ids and ls_tok_ids:
+            combo = csp_ids + ls_tok_ids
+            _link(combo)
+            correlations.append(
+                RiskCorrelation(
+                    correlation_id="CORR-08-CSP-LOCALSTORAGE-JWT",
+                    title="CSP Absen/Lemah + Token Autentikasi di localStorage Memperbesar Dampak XSS",
+                    related_finding_ids=combo,
+                    trust_boundary="Browser DOM Execution <-> Client localStorage Auth Token",
+                    relationship_status="EVIDENCE_CORRELATED",
+                    combined_severity=Severity.HIGH,
+                    amplification_explanation=(
+                        "Halaman tidak memiliki CSP ketat untuk membendung skrip tidak sah, sementara bundle JS publik "
+                        "memperlihatkan indikasi penyimpanan token autentikasi di `localStorage` yang dapat dibaca JavaScript. "
+                        "Jika terjadi celah XSS di halaman mana pun pada origin ini, token sesi dapat langsung dieksfiltrasi."
+                    ),
+                    compensating_controls=["Sanitasi output ketat + token berumur sangat pendek dengan deteksi anomali"],
+                    mitigation_priority="P1 — Pindahkan token ke cookie `HttpOnly; Secure; SameSite=Lax` dan aktifkan CSP ketat.",
+                )
+            )
+
+        # 9. Exposed Secret in Public JS Bundle + Exposed Production Source Map (.js.map)
+        js_sec_ids = _ids_matching(("WEB-JS-EXPOSED-SECRET-",))
+        sm_ids = _ids_matching(("WEB-JS-SOURCEMAP-EXPOSED",))
+        if js_sec_ids and sm_ids:
+            combo = js_sec_ids + sm_ids
+            _link(combo)
+            correlations.append(
+                RiskCorrelation(
+                    correlation_id="CORR-09-JS-SECRET-SOURCEMAP",
+                    title="Kunci Rahasia di JS Publik + Source Map Terbuka Mempercepat Penyalahgunaan Kredensial",
+                    related_finding_ids=combo,
+                    trust_boundary="Public Frontend Build Artifacts <-> Downstream Cloud/Payment APIs",
+                    relationship_status="PROVEN",
+                    combined_severity=Severity.CRITICAL,
+                    amplification_explanation=(
+                        "Keberadaan pola secret pada bundle JS produksi yang disertai berkas `.js.map` terbuka memungkinkan "
+                        "pihak luar melihat konteks penggunaan kunci, nama endpoint API, dan arsitektur panggilan layanan secara jelas."
+                    ),
+                    compensating_controls=["Pembatasan IP/scope IAM pada kunci layanan hilir (belum dapat dipastikan dari luar)"],
+                    mitigation_priority="P0 — Cabut/rotasi secret segera, pindahkan ke backend server-only, dan matikan publikasi `.js.map`.",
+                )
+            )
+
+        # 10. Error Stack Trace Leak + Server Banner or Cross-Page Header Drift
+        err_ids = _ids_matching(("WEB-ERROR-STACKTRACE-LEAK",))
+        drift_or_banner = _ids_matching(("WEB-CONFIG-HEADER-DRIFT", "WEB-INFO-BANNER"))
+        if err_ids and drift_or_banner:
+            combo = err_ids + drift_or_banner
+            _link(combo)
+            correlations.append(
+                RiskCorrelation(
+                    correlation_id="CORR-10-RECON-ERROR-DRIFT",
+                    title="Kebocoran Stack Trace + Drift Header / Banner Server Memperjelas Pemetaan Target",
+                    related_finding_ids=combo,
+                    trust_boundary="Public Error Responses <-> Multi-Route Web Edge Configuration",
+                    relationship_status="PROVEN",
+                    combined_severity=Severity.MEDIUM,
+                    amplification_explanation=(
+                        "Kombinasi pesan error debug/stack trace dengan inkonsistensi security header antar-halaman atau "
+                        "banner versi server mempermudah identifikasi rute legacy yang kurang terhardening."
+                    ),
+                    compensating_controls=["WAF/rate-limiting di tepi jaringan"],
+                    mitigation_priority="P2 — Matikan mode debug produksi dan standarisasi security headers secara global di semua rute.",
+                )
+            )
+
         updated = [
             f.model_copy(update={"related_finding_ids": sorted(rel_map.get(f.finding_id, set()))})
             for f in findings

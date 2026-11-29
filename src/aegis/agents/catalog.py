@@ -155,7 +155,7 @@ class MasterOrchestratorAgent(BaseAgent):
                 {"stage": 4, "agent": "finding_validation", "action": "Deduplikasi, sanitasi secret/PII, kalibrasi status"},
                 {"stage": 5, "agent": "root_cause_analysis", "action": "RCA, STRIDE, korelasi risiko & FIRST CVSS v3.1"},
                 {"stage": 6, "agent": "remediation", "action": f"5-Layer Remediation + {len(strategies)} strategi adaptif terverifikasi"},
-                {"stage": 7, "agent": "professional_reporting", "action": "Konsensus berbasis bukti + 14-Check QA Gate + 3-Report System"},
+                {"stage": 7, "agent": "professional_reporting", "action": "Konsensus berbasis bukti + 16-Check QA Gate + 3-Report System"},
                 {"stage": 8, "agent": "continuous_learning", "action": "Persistensi refleksi epistemik & distilasi strategi terverifikasi"},
             ]
         )
@@ -713,6 +713,9 @@ class SecurityAuditAgent(BaseAgent):
                 contract=contract,
                 sandbox_localhost_only=sandbox_local,
                 check_aux_files=bool(task.payload.get("check_aux_files", True)),
+                max_pages=int(task.payload.get("max_pages", 30)),
+                max_depth=int(task.payload.get("max_depth", 3)),
+                max_scripts=int(task.payload.get("max_scripts", 15)),
             )
             findings.extend(web_findings)
 
@@ -868,9 +871,14 @@ class RootCauseAnalysisAgent(BaseAgent):
         raw_profile = task.payload.get("website_profile")
         profile = WebsiteProfile.model_validate(raw_profile) if raw_profile else None
         has_source = bool(task.payload.get("has_source_access", False))
+        research_brief = task.payload.get("research_brief")
 
-        # 1. Deep V4 Root Cause Intelligence
-        enriched = RootCauseIntelligenceEngine().analyze(items, has_source_access=has_source)
+        # 1. Deep V10 3-Tier Root Cause Intelligence (corroborated with AutonomousResearchAgent!)
+        enriched = RootCauseIntelligenceEngine().analyze(
+            items,
+            has_source_access=has_source,
+            research_brief=research_brief if isinstance(research_brief, dict) else None,
+        )
 
         # 2. Threat Intel Enrichment (CISA KEV + FIRST EPSS)
         if bool(task.payload.get("online_threat_intel", False)):
@@ -917,11 +925,26 @@ class RemediationAgent(BaseAgent):
         raw_profile = task.payload.get("website_profile")
         profile = WebsiteProfile.model_validate(raw_profile) if raw_profile else None
 
-        # 1. Context-Aware Stack & Vendor Remediation + V7 Persistent Adaptive Strategy Recall
+        # 1. Context-Aware Stack & Vendor Remediation + V7 Persistent Adaptive Strategy Recall + V10 Research Warnings
         learned_strategies = ctx.memory.load_verified_strategies()
+        research_brief = task.payload.get("research_brief")
         enriched = RemediationIntelligenceEngine().enrich(
             items, profile=profile, learned_strategies=learned_strategies
         )
+        if isinstance(research_brief, dict):
+            err_warns = list(research_brief.get("known_error_warnings") or [])
+            if err_warns:
+                enriched = [
+                    f.model_copy(
+                        update={
+                            "metadata": {
+                                **f.metadata,
+                                "research_error_guards_applied": len(err_warns),
+                            }
+                        }
+                    )
+                    for f in enriched
+                ]
         applied_strategy_ids = sorted(
             {
                 str(f.metadata["applied_strategy_id"])

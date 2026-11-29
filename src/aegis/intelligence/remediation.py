@@ -228,6 +228,27 @@ class RemediationIntelligenceEngine:
         fid = f.finding_id
         refs = list(f.official_references)
 
+        if fid == "WEB-CONFIG-HEADER-DRIFT":
+            return RemediationGuidance(
+                immediate_mitigation="Audit konfigurasi routing/middleware per-halaman dan aktifkan pewarisan global security headers (CSP, X-Frame-Options, X-Content-Type-Options) pada seluruh sub-rute termasuk halaman login/checkout/legacy.",
+                permanent_remediation="Pindahkan seluruh deklarasi HTTP security headers ke lapisan edge/reverse proxy/middleware global (`source: /**`) agar setiap rute (termasuk halaman error 4xx/5xx dan rute legacy) menerima perlindungan seragam.",
+                defense_in_depth="Gunakan kebijakan default-deny pada konfigurasi router/edge serta hindari pengecualian rute tanpa review keamanan.",
+                monitoring_and_detection="Jadwalkan pemindaian multi-halaman AEGIS (`aegis analyze --max-pages 30 --max-depth 3`) pasca setiap rilis untuk mendeteksi header drift baru.",
+                regression_prevention="Tambahkan integration test di CI/CD yang memeriksa keberadaan header keamanan pada sampel rute utama, rute autentikasi, dan rute error.",
+                defensive_code_guidance=_header_snippet_for_stack(
+                    tags,
+                    "X-Content-Type-Options / X-Frame-Options / Content-Security-Policy",
+                    "Terapkan pada pola global `/**` (bukan hanya `/`)",
+                ),
+                target_stack_context=stack_label,
+                compatibility_and_service_impact="Uji rute legacy/checkout terlebih dahulu menggunakan `Content-Security-Policy-Report-Only` agar skrip pembayaran/widget sah tidak terblokir.",
+                prerequisites=["Inventarisasi seluruh sub-rute publik dan pengecualian middleware pada aplikasi."],
+                rollback_procedure="Revert perubahan konfigurasi edge/middleware melalui Git apabila ada sub-rute pihak ketiga yang terganggu.",
+                verification_criteria="Pemeriksaan ulang multi-halaman AEGIS menunjukkan 0 temuan `WEB-CONFIG-HEADER-DRIFT` pada seluruh rute yang diinspeksi.",
+                residual_risk="Rendah untuk halaman publik; konsistensi rute pasca-login tetap perlu diverifikasi dengan akun uji staging.",
+                official_references=refs or ["https://owasp.org/Top10/A02_2025-Security_Misconfiguration/"],
+            )
+
         if fid == "WEB-JS-SOURCEMAP-EXPOSED":
             cfg = (
                 "`next.config.mjs`: `productionBrowserSourceMaps: false`"

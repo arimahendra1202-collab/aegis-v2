@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from aegis.models import AegisFinding, FindingStatus, RootCauseCategory
+from typing import Any
+
+from aegis.models import AegisFinding, FindingStatus, RootCauseCategory, RootCauseCertainty
 
 ROOT_CAUSE_KNOWLEDGE: dict[str, dict[str, object]] = {
     "CWE-693": {
@@ -224,12 +226,48 @@ def _default_external_boundary(finding: AegisFinding) -> str:
 
 
 class RootCauseIntelligenceEngine:
-    """Enriches findings with evidence-backed V4 root-cause analysis while strictly forbidding
-    hallucination of unseen internal code/architecture in black-box assessments."""
+    """Enriches findings with evidence-backed V10 3-Tier Root Cause Certainty
+    (PROVEN_OBSERVABLE vs INDICATIVE_HYPOTHESIS vs UNKNOWABLE_EXTERNALLY) while strictly
+    forbidding hallucination of unseen internal code/architecture in black-box assessments."""
+
+    @staticmethod
+    def _classify_certainty(
+        finding: AegisFinding, *, has_source_access: bool, is_code_finding: bool
+    ) -> RootCauseCertainty:
+        fid = finding.finding_id
+        # 1. Externally UNKNOWABLE backend rules/policies (e.g. Firebase Security Rules, Supabase RLS, NOT_ASSESSED)
+        if not (has_source_access or is_code_finding) and (
+            finding.validation_status == FindingStatus.NOT_ASSESSED
+            or fid.startswith("WEB-JS-BAAS-")
+        ):
+            return RootCauseCertainty.UNKNOWABLE_EXTERNALLY
+        # 2. Indicative / heuristic / version-based / contract-only hypotheses
+        if (
+            finding.validation_status in {FindingStatus.POTENTIAL, FindingStatus.INDICATION, FindingStatus.HYPOTHESIS}
+            or fid.startswith(
+                (
+                    "WEB-DEP-OUTDATED-",
+                    "WEB-JS-TOKEN-",
+                    "DNS-SUBDOMAIN-TAKEOVER-RISK-",
+                    "API-SPEC-NO-AUTH-",
+                    "API-SPEC-MASS-ASSIGN-",
+                )
+            )
+        ):
+            return RootCauseCertainty.INDICATIVE_HYPOTHESIS
+        # 3. Direct observable configuration/protocol/artifact/AST evidence
+        return RootCauseCertainty.PROVEN_OBSERVABLE
 
     def analyze(
-        self, findings: list[AegisFinding], *, has_source_access: bool = False
+        self,
+        findings: list[AegisFinding],
+        *,
+        has_source_access: bool = False,
+        research_brief: dict[str, Any] | None = None,
     ) -> list[AegisFinding]:
+        std_refs = list((research_brief or {}).get("standard_references") or [])
+        known_err_guards = list((research_brief or {}).get("known_error_warnings") or [])
+
         enriched: list[AegisFinding] = []
         for f in findings:
             kb = ROOT_CAUSE_KNOWLEDGE.get(f.cwe_id or "", {})
@@ -257,15 +295,40 @@ class RootCauseIntelligenceEngine:
                     refs.append(str(ref))
             if f.asvs_ref and f.asvs_ref not in refs:
                 refs.append(f.asvs_ref)
-            updates["official_references"] = refs
 
-            # Enforce Black-Box vs White-Box honesty (V4 Section 5)
+            # V10 Active Corroboration from AutonomousResearchAgent (no longer dead output!)
+            new_meta = dict(f.metadata)
+            matched_research_standards: list[str] = []
+            fid_title_low = f"{f.finding_id} {f.title} {f.cwe_id or ''}".lower()
+            for sr in std_refs:
+                if not isinstance(sr, dict):
+                    continue
+                topic = str(sr.get("topic", "")).lower()
+                std_label = str(sr.get("standard", "")).strip()
+                if topic and topic in fid_title_low and std_label:
+                    matched_research_standards.append(std_label)
+                    if std_label not in refs:
+                        refs.append(std_label)
+            if matched_research_standards:
+                new_meta["research_corroborated"] = True
+                new_meta["research_standards"] = matched_research_standards
+            if known_err_guards:
+                new_meta["known_error_guards_checked"] = len(known_err_guards)
+            updates["official_references"] = refs
+            updates["metadata"] = new_meta
+
+            # Enforce Black-Box vs White-Box honesty (V4/V10 3-Tier Root Cause Certainty)
             is_code_finding = f.source_capability in {
                 "cap.audit.local_sast_secrets",
                 "cap.ext.bandit",
                 "cap.ext.gitleaks",
                 "cap.audit.openapi_spec_lint",
             }
+            certainty = self._classify_certainty(
+                f, has_source_access=has_source_access, is_code_finding=is_code_finding
+            )
+            updates["root_cause_certainty"] = certainty
+
             if has_source_access or is_code_finding:
                 updates["root_cause_confidence"] = round(min(max(f.confidence, 0.85), 0.98), 2)
                 if not f.external_verification_boundary:
@@ -277,7 +340,12 @@ class RootCauseIntelligenceEngine:
                     "Analisis akar penyebab didukung akses langsung ke kode sumber / artefak konfigurasi terkait."
                 )
             else:
-                updates["root_cause_confidence"] = round(min(f.confidence, 0.85), 2)
+                if certainty == RootCauseCertainty.UNKNOWABLE_EXTERNALLY:
+                    updates["root_cause_confidence"] = round(min(f.confidence, 0.45), 2)
+                elif certainty == RootCauseCertainty.INDICATIVE_HYPOTHESIS:
+                    updates["root_cause_confidence"] = round(min(f.confidence, 0.72), 2)
+                else:
+                    updates["root_cause_confidence"] = round(min(f.confidence, 0.88), 2)
                 boundary_note = (
                     f.external_verification_boundary
                     or str(kb.get("external_boundary") or "")
@@ -285,9 +353,10 @@ class RootCauseIntelligenceEngine:
                 )
                 updates["external_verification_boundary"] = boundary_note
                 updates["assessment_limitations"] = boundary_note
-                if f.validation_status != FindingStatus.CONFIRMED and not f.additional_info_needed:
+                if certainty != RootCauseCertainty.PROVEN_OBSERVABLE and not f.additional_info_needed:
                     updates["additional_info_needed"] = (
-                        "Akses konfigurasi server/reverse proxy atau source code (Mode D) diperlukan untuk memastikan akar penyebab pada level implementasi."
+                        "Akses konfigurasi server/reverse proxy, Security Rules/RLS, atau source code (Mode D) "
+                        "diperlukan untuk memastikan akar penyebab pada level implementasi."
                     )
 
             enriched.append(f.model_copy(update=updates))

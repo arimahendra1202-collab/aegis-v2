@@ -167,6 +167,9 @@ class AegisOrchestrator:
         query_dns: bool = True,
         query_ct: bool = True,
         check_aux_files: bool = True,
+        max_pages: int = 30,
+        max_depth: int = 3,
+        max_scripts: int = 15,
         request_active_testing: bool = False,
         restricted_paths: list[str] | None = None,
         enable_llm_reasoning: bool = False,
@@ -266,6 +269,9 @@ class AegisOrchestrator:
             "query_dns": query_dns,
             "query_ct": query_ct,
             "check_aux_files": check_aux_files,
+            "max_pages": max_pages,
+            "max_depth": max_depth,
+            "max_scripts": max_scripts,
             "sandbox_localhost_only": sandbox_localhost_only,
             "use_external_scanners": use_external_scanners,
         }
@@ -308,9 +314,6 @@ class AegisOrchestrator:
                 )
             )
 
-        stage_results = asyncio.run(self.run_parallel(jobs))
-        raw_findings: list[AegisFinding] = []
-        website_profile = None
         agent_telemetry: list[dict[str, Any]] = []
 
         def _rec_tel(r: AgentResult) -> None:
@@ -326,7 +329,8 @@ class AegisOrchestrator:
                 }
             )
 
-        # V8 Core DAG Planning via MasterOrchestratorAgent (no longer skipped in website pipeline!)
+        # V10 True Pre-Execution DAG Planning & Kill-Switch Gate via MasterOrchestratorAgent
+        # (Runs STRICTLY BEFORE security_audit so planning & kill-switch genuinely gate execution!)
         plan_res = self.run_agent(
             "master_orchestrator",
             AgentTask(
@@ -339,12 +343,20 @@ class AegisOrchestrator:
                     "has_contract": eff_contract is not None,
                     "has_source_access": allow_mode_d,
                     "request_active_testing": request_active_testing,
+                    "max_pages": max_pages,
+                    "max_depth": max_depth,
                 },
             ),
         )
         _rec_tel(plan_res)
         if plan_res.reflection:
             reflections.append(plan_res.reflection)
+        if not plan_res.success:
+            raise ScopeViolationError(plan_res.summary)
+
+        stage_results = asyncio.run(self.run_parallel(jobs))
+        raw_findings: list[AegisFinding] = []
+        website_profile = None
 
         for res in stage_results:
             _rec_tel(res)
@@ -354,14 +366,22 @@ class AegisOrchestrator:
             if res.reflection:
                 reflections.append(res.reflection)
 
-        # V8 Multi-Layer Context & Standards Corroboration via AutonomousResearchAgent
+        # V8/V10 Multi-Layer Context & Standards Corroboration via AutonomousResearchAgent
         tech_names = [
             str(t.get("name", ""))
             for t in ((website_profile or {}).get("tech_stack") or [])
             if isinstance(t, dict)
         ]
         cwe_list = sorted({str(f.cwe_id) for f in raw_findings if f.cwe_id})
-        research_query = " ".join(tech_names[:4] + cwe_list[:4]) or "csp hsts spf cookie"
+        finding_tokens = sorted(
+            {
+                tok
+                for f in raw_findings
+                for tok in ("csp", "hsts", "spf", "dmarc", "cookie", "cors", "sqli", "idor")
+                if tok in f.finding_id.lower() or tok in f.title.lower()
+            }
+        )
+        research_query = " ".join(tech_names[:4] + finding_tokens[:5] + cwe_list[:4]) or "csp hsts spf cookie"
         research_res = self.run_agent(
             "autonomous_research",
             AgentTask(
@@ -379,16 +399,16 @@ class AegisOrchestrator:
         if research_res.reflection:
             reflections.append(research_res.reflection)
 
-        # V5 Intelligence Pipeline: Validation -> Root Cause + STRIDE + Correlation + CVSS ->
+        # V5/V10 Intelligence Pipeline: Validation -> Root Cause + STRIDE + Correlation + CVSS ->
         # Context-Aware Remediation + Threat Chain + 8-Q Defense Mapping + Business Explainer ->
-        # 15-Domain Coverage Matrix -> 3-Report System (A/B/C) + 10-Check Independent QA Gate
+        # 15-Domain Coverage Matrix -> 3-Report System (A/B/C) + 16-Check Independent QA Gate
         val_res = self.run_agent(
             "finding_validation",
             AgentTask(
                 task_id=f"val-{eng_id}",
                 goal="Validate, deduplicate, sanitize, and calibrate statuses",
                 engagement_id=eng_id,
-                payload={"findings": raw_findings},
+                payload={"findings": raw_findings, "research_brief": research_res.data},
             ),
         )
         _rec_tel(val_res)
@@ -399,13 +419,14 @@ class AegisOrchestrator:
             "root_cause_analysis",
             AgentTask(
                 task_id=f"rca-{eng_id}",
-                goal="Run V5 Root Cause, STRIDE Threat Modeling, Risk Correlation & CVSS Calibration",
+                goal="Run V10 3-Tier Root Cause, STRIDE Threat Modeling, Risk Correlation & CVSS Calibration",
                 engagement_id=eng_id,
                 payload={
                     "findings": val_res.findings,
                     "website_profile": website_profile,
                     "has_source_access": allow_mode_d,
                     "online_threat_intel": online_threat_intel,
+                    "research_brief": research_res.data,
                 },
             ),
         )
@@ -417,9 +438,13 @@ class AegisOrchestrator:
             "remediation",
             AgentTask(
                 task_id=f"rem-{eng_id}",
-                goal="Build V5 Context-Aware Remediation, Threat Chains, Defense Mapping & Business Explanations",
+                goal="Build V10 Context-Aware Remediation, Threat Chains, Defense Mapping & Business Explanations",
                 engagement_id=eng_id,
-                payload={"findings": rca_res.findings, "website_profile": website_profile},
+                payload={
+                    "findings": rca_res.findings,
+                    "website_profile": website_profile,
+                    "research_brief": research_res.data,
+                },
             ),
         )
         _rec_tel(rem_res)
@@ -497,6 +522,7 @@ class AegisOrchestrator:
             "applied_strategy_ids": rem_res.data.get("applied_strategy_ids", []),
             "orchestration_plan": plan_res.data,
             "research_brief": research_res.data,
+            "agent_telemetry": agent_telemetry,
             "reasoning_brief": reasoning_brief,
             "coverage_matrix": [c.model_dump(mode="json") for c in coverage_matrix],
             "consensus_report": consensus_report.model_dump(mode="json"),

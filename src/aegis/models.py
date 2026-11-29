@@ -65,6 +65,65 @@ class RootCauseCategory(StrEnum):
     IDENTITY_MANAGEMENT = "identity_management"
 
 
+class RootCauseCertainty(StrEnum):
+    """Explicit 3-tier distinction between observable proven cause, hypothesis, and unknowable internals."""
+
+    PROVEN_OBSERVABLE = "PROVEN_OBSERVABLE"
+    INDICATIVE_HYPOTHESIS = "INDICATIVE_HYPOTHESIS"
+    UNKNOWABLE_EXTERNALLY = "UNKNOWABLE_EXTERNALLY"
+
+
+class UrlCoverageStatus(StrEnum):
+    """Explicit per-URL audit accounting preventing silent drops during crawling."""
+
+    INSPECTED = "INSPECTED"
+    NOT_INSPECTED_BUDGET_LIMIT = "NOT_INSPECTED_BUDGET_LIMIT"
+    NOT_INSPECTED_DEPTH_LIMIT = "NOT_INSPECTED_DEPTH_LIMIT"
+    INACCESSIBLE_AUTH_REQUIRED = "INACCESSIBLE_AUTH_REQUIRED"
+    INACCESSIBLE_ERROR = "INACCESSIBLE_ERROR"
+    SKIPPED_NON_HTML_OR_UNSAFE = "SKIPPED_NON_HTML_OR_UNSAFE"
+    OUT_OF_SCOPE = "OUT_OF_SCOPE"
+
+
+class UrlCoverageEntry(BaseModel):
+    url: str
+    status: UrlCoverageStatus
+    http_status: int | None = None
+    depth: int = 0
+    discovered_from: str = "seed"
+    reason: str = ""
+    security_headers_present: list[str] = Field(default_factory=list)
+    security_headers_missing: list[str] = Field(default_factory=list)
+    cookies_observed: int = 0
+
+
+class ComponentRelation(BaseModel):
+    """Cross-page / cross-component architectural relationship observed externally."""
+
+    source_component: str
+    relation_type: str
+    target_component: str
+    security_note: str = ""
+
+
+class CompletenessAssessment(BaseModel):
+    """Self-awareness ledger quantifying how complete or incomplete external surface inspection actually was."""
+
+    completeness_level: str  # HIGH_PUBLIC_SURFACE, PARTIAL_PUBLIC_SURFACE, LIMITED_BY_BARRIER
+    coverage_ratio: float = Field(ge=0.0, le=1.0)
+    discovered_total: int = 0
+    inspected_count: int = 0
+    uninspected_budget_count: int = 0
+    uninspected_depth_count: int = 0
+    inaccessible_count: int = 0
+    out_of_scope_count: int = 0
+    skipped_count: int = 0
+    spa_dynamic_shell_detected: bool = False
+    waf_or_challenge_detected: bool = False
+    reasons: list[str] = Field(default_factory=list)
+    next_actions_to_increase_coverage: list[str] = Field(default_factory=list)
+
+
 class Severity(StrEnum):
     CRITICAL = "CRITICAL"
     HIGH = "HIGH"
@@ -485,7 +544,9 @@ class AegisFinding(BaseModel):
     failed_security_control: str = ""
     root_cause: str = "Memerlukan analisis lanjutan berdasarkan bukti teknis."
     root_cause_category: RootCauseCategory = RootCauseCategory.CONFIGURATION
+    root_cause_certainty: RootCauseCertainty = RootCauseCertainty.INDICATIVE_HYPOTHESIS
     root_cause_confidence: float = Field(default=0.75, ge=0.0, le=1.0)
+    affected_urls: list[str] = Field(default_factory=list)
     conceptual_risk_scenario: str = ""
     user_impact: str = "Berpotensi memengaruhi keamanan atau privasi pengguna akhir."
     business_impact: str = "Memerlukan penilaian konteks bisnis."
@@ -541,9 +602,14 @@ class WebsiteProfile(BaseModel):
     observable_auth_mechanisms: list[str] = Field(default_factory=list)
     privacy_signals: list[str] = Field(default_factory=list)
     public_api_docs: list[str] = Field(default_factory=list)
-    # V9 URL-First Black-Box External Surface Telemetry
+    # V9/V10 URL-First Black-Box External Surface Telemetry & Completeness Ledger
     website_context: str = "Website Publik Umum"
     crawled_urls: list[str] = Field(default_factory=list)
+    url_coverage_ledger: list[UrlCoverageEntry] = Field(default_factory=list)
+    completeness_assessment: CompletenessAssessment | None = None
+    component_relations: list[ComponentRelation] = Field(default_factory=list)
+    route_header_drift: list[str] = Field(default_factory=list)
+    robots_disallowed_paths: list[str] = Field(default_factory=list)
     js_bundles_inspected: list[str] = Field(default_factory=list)
     exposed_sourcemaps: list[str] = Field(default_factory=list)
     dangling_cnames: list[str] = Field(default_factory=list)

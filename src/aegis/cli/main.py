@@ -449,9 +449,11 @@ def analyze(
     llm_enhance: Annotated[bool, typer.Option("--llm-enhance", help="Aktifkan penalaran arsitektur via router LLM terotorisasi (privacy-gated).")] = False,
     no_dns: Annotated[bool, typer.Option("--no-dns", help="Lewati kueri DNS publik.")] = False,
     no_ct: Annotated[bool, typer.Option("--no-ct", help="Lewati kueri Certificate Transparency (crt.sh).")] = False,
+    max_pages: Annotated[int, typer.Option("--max-pages", help="Batas halaman same-origin untuk BFS crawler pasif.")] = 30,
+    max_depth: Annotated[int, typer.Option("--max-depth", help="Batas kedalaman crawl same-origin (default 3 hop).")] = 3,
     output_dir: Annotated[Path, typer.Option("--output-dir", "-o")] = Path("reports"),
 ) -> None:
-    """Analisis website mendalam otomatis (Mode A/B + opsional Mode C/D terotorisasi + V8 Adaptive Strategies & 3-Report System)."""
+    """Analisis website mendalam otomatis (Mode A/B + opsional Mode C/D terotorisasi + V10 Multi-Depth BFS & 3-Report System)."""
     orch = AegisOrchestrator()
     contract = None
     if contract_path:
@@ -467,6 +469,8 @@ def analyze(
         output_dir=output_dir,
         query_dns=not no_dns,
         query_ct=not no_ct,
+        max_pages=max_pages,
+        max_depth=max_depth,
         request_active_testing=active,
         enable_llm_reasoning=llm_enhance,
         include_pdf=pdf,
@@ -479,6 +483,17 @@ def analyze(
     qa_status = "[green]PASS[/green]" if qa.get("passed") else "[red]FAIL[/red]"
     cov = out.get("coverage_matrix") or []
     cov_assessed = sum(1 for c in cov if c.get("status") in {"ASSESSED", "PARTIALLY_ASSESSED"})
+    comp = prof.get("completeness_assessment") or {}
+    comp_line = (
+        f"{comp.get('completeness_level', 'N/A')} "
+        f"(inspected={comp.get('inspected_count', len(prof.get('crawled_urls') or []))}/"
+        f"{comp.get('discovered_total', 0)}, "
+        f"budget_skip={comp.get('uninspected_budget_count', 0)}, "
+        f"inaccessible={comp.get('inaccessible_count', 0)}, "
+        f"out_of_scope={comp.get('out_of_scope_count', 0)})"
+        if comp
+        else f"{len(prof.get('crawled_urls') or [])} halaman"
+    )
     # Deduplicate alias paths for cleaner CLI output
     display_files = {
         k: v
@@ -490,12 +505,13 @@ def analyze(
             f"Target         : [bold]{out['target_url']}[/bold]\n"
             f"Mode Aktif     : [cyan]{', '.join(out['modes_used'])}[/cyan]\n"
             f"Tech Stack     : {techs}\n"
+            f"Kelengkapan URL: [yellow]{comp_line}[/yellow]\n"
             f"Temuan         : [bold]{len(out['findings'])}[/bold] | STRIDE: [bold]{len(out['threats'])}[/bold] | Korelasi: [bold]{len(out['correlations'])}[/bold]\n"
             f"Coverage 15-Dom: [bold]{cov_assessed}/{len(cov)}[/bold] dinilai (sisanya butuh Mode C/D)\n"
-            f"QA Review Gate : {qa_status} ({qa.get('checks_run', 10)} pemeriksaan, {len(qa.get('issues', []))} isu)\n"
+            f"QA Review Gate : {qa_status} ({qa.get('checks_run', 16)} pemeriksaan, {len(qa.get('issues', []))} isu)\n"
             f"Ditunda/Belum  : {len(out['deferred_actions'])} bagian (Non-Blocking)\n"
             f"3-Report Bundle (A Business Owner, B Technical, C Internal AI):\n{json.dumps(display_files, indent=2)}",
-            title="AEGIS V5 Website Intelligence Selesai",
+            title="AEGIS V10 Website Intelligence Selesai",
         )
     )
 
@@ -616,6 +632,27 @@ def synthesize_regression(
             "[green]PASS[/green]" if a.passed else ("[yellow]SKIP[/yellow]" if not a.executed else "[red]FAIL[/red]"),
             a.file_path,
         )
+    console.print(tbl)
+
+
+@app.command("benchmark-v10")
+def benchmark_v10() -> None:
+    """Jalankan Laboratorium Benchmark Website Modern Kompleks 28+ URL AEGIS V10 (V9 1-Hop vs V10 Multi-Depth BFS)."""
+    from aegis.benchmark.v10_complex_lab import V10ComplexWebsiteBenchmarkLab
+
+    r = V10ComplexWebsiteBenchmarkLab(Path.cwd()).run()
+    tbl = Table(title=f"AEGIS V10 Complex Multi-Depth (28+ URL) Benchmark — {r.run_id}")
+    tbl.add_column("Metrik (URL-Only Black-Box)", style="cyan")
+    tbl.add_column("Nilai", style="bold")
+    tbl.add_row("V9 Legacy (1-Hop, max=8) -> V10 BFS (3-Hop, max=30)", f"{r.v9_legacy_findings_count} -> {r.v10_full_findings_count} temuan ({r.v9_legacy_pages_inspected} -> {r.v10_pages_inspected} halaman)")
+    tbl.add_row("Temuan Depth-3 (/portal/billing/legacy-pay)", f"V9={r.v9_found_depth3_legacy_pay} | V10={r.v10_found_depth3_legacy_pay}")
+    tbl.add_row("URL Coverage Ledger Breakdown", f"total={r.ledger_total_discovered}, inspected={r.ledger_inspected}, budget_skip={r.ledger_budget_skipped}, auth_401_403={r.ledger_auth_inaccessible}, err={r.ledger_error_inaccessible}, out_of_scope={r.ledger_out_of_scope}")
+    tbl.add_row("Cross-Page Drift & V10 Correlations", f"Drift={r.header_drift_detected} | Corrs={', '.join(r.v10_correlations_triggered) or 'none'}")
+    tbl.add_row("3-Tier Root Cause Certainty Present", f"PROVEN={r.certainty_proven_count} | HYPOTHESIS={r.certainty_hypothesis_count} | UNKNOWABLE={r.certainty_unknowable_count}")
+    tbl.add_row("Completeness Self-Awareness (Tight Budget max=5)", f"level={r.tight_budget_completeness_level} (uninspected={r.tight_budget_uninspected_count})")
+    tbl.add_row("Agent Order & Research Wiring", f"OrchestratorFirst={r.orchestrator_ran_before_audit} | ResearchCorroborated={r.research_corroborated_findings}")
+    tbl.add_row("16-Check QA Gate (QA-16 Completeness Trap)", f"RealRunPass={r.qa_16_passed_on_real_run} | OverclaimCaught={r.qa_16_caught_overclaim_trap}")
+    tbl.add_row("Tokens / Cost / Latency / RAM", f"{r.tokens_used} tok / ${r.estimated_cost_usd:.2f} / {r.total_duration_ms} ms / {r.peak_memory_mb} MB")
     console.print(tbl)
 
 

@@ -43,6 +43,18 @@ class BusinessOwnerExplanationEngine:
         fid = f.finding_id
         urg = _urgency_for_severity(f.severity)
 
+        if fid == "WEB-CONFIG-HEADER-DRIFT":
+            return BusinessExplanation(
+                plain_summary="Pengaturan pengaman browser tidak konsisten antar-halaman: halaman depan sudah dikunci, tetapi sebagian halaman dalam (seperti halaman login, pembayaran, atau halaman lama) kehilangan pengaman tersebut.",
+                everyday_analogy="Seperti pintu depan kantor yang sudah dipasangi kunci ganda dan satpam, tetapi pintu samping menuju ruang kasir dibiarkan tanpa kunci.",
+                why_dangerous="Penyerang tidak perlu menembus halaman depan yang kuat—mereka cukup mengincar halaman dalam yang lupa dipasangi pelindung.",
+                what_could_happen="Pengunjung tetap rentan terhadap manipulasi tampilan (clickjacking) atau skrip berbahaya saat membuka halaman penting seperti login/pembayaran.",
+                developer_action="Developer memindahkan aturan security header ke pengaturan global server/CDN sehingga berlaku otomatis ke SEMUA halaman, bukan hanya halaman depan.",
+                urgency_label=urg,
+                how_to_know_fixed="Saat dicek ulang multi-halaman oleh AEGIS, seluruh halaman yang diperiksa memiliki pelindung yang seragam tanpa inkonsistensi.",
+                glossary_terms={"CSP": BUSINESS_GLOSSARY["CSP"], "Clickjacking": BUSINESS_GLOSSARY["Clickjacking"]},
+            )
+
         if fid.startswith("WEB-JS-EXPOSED-SECRET-"):
             return BusinessExplanation(
                 plain_summary="Ditemukan kunci rahasia/API key yang ikut terbawa masuk ke berkas JavaScript publik yang bisa dibuka siapa saja lewat browser.",
