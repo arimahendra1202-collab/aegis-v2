@@ -635,6 +635,24 @@ def synthesize_regression(
     console.print(tbl)
 
 
+@app.command("benchmark-v11")
+def benchmark_v11() -> None:
+    """Jalankan Laboratorium Ablasi Kognitif AEGIS V11 (OODA Closed-Loop, Transfer Analogis Unseen Stack & Pass 1->2 Belief Revision)."""
+    from aegis.benchmark.v11_cognitive_lab import V11CognitiveAblationLab
+
+    r = V11CognitiveAblationLab(Path.cwd()).run()
+    tbl = Table(title=f"AEGIS V11 Cognitive Architecture & Ablation Benchmark — {r.run_id}")
+    tbl.add_column("Eksperimen Ablasi Kognitif (URL-Only)", style="cyan")
+    tbl.add_column("Hasil Sebelum vs Sesudah", style="bold")
+    tbl.add_row("Ablation 1: Single-Pass Statis vs Closed-Loop OODA Round 2", f"Static={r.static_single_pass_findings} (OpenAPI={r.static_found_hidden_openapi}) -> OODA={r.adaptive_ooda_findings} (OpenAPI={r.adaptive_found_hidden_openapi})")
+    tbl.add_row("Ablation 2: Transfer Analogis ke Stack Unseen (Memory OFF vs ON)", f"MemOFF={r.transfer_accuracy_before:.0%} -> MemON={r.transfer_accuracy_after:.0%} (+{r.transfer_accuracy_after - r.transfer_accuracy_before:.0%}) | Cases={', '.join(r.analogical_cases_transferred) or 'none'}")
+    tbl.add_row("Ablation 3: Self-Eval Pass 1->2 & Cross-Artifact Contradiction", f"Passes={r.validation_refinement_passes} | BeliefRevisions={r.validation_belief_revisions} | Downgraded={r.contradiction_downgraded_to_potential}")
+    tbl.add_row("Ablation 4: Dynamic Graph Paths & Semantic Business Materiality", f"Paths={r.dynamic_attack_paths_count} | Sector={r.business_sector} ({r.business_sensitivity_tier})")
+    tbl.add_row("Ablation 5: Kejujuran Taksonomi 16 Agent & 17-Check QA Gate", f"Guards={r.agents_deterministic_guard} | CoALA={r.agents_symbolic_coala} | Hybrid={r.agents_hybrid_neuro_symbolic} | QA17Pass={r.qa_17_passed} | TrapCaught={r.qa_17_caught_contradiction_trap}")
+    tbl.add_row("Tokens / Cost / Latency / RAM", f"{r.tokens_used} tok / ${r.estimated_cost_usd:.2f} / {r.total_duration_ms} ms / {r.peak_memory_mb} MB")
+    console.print(tbl)
+
+
 @app.command("benchmark-v10")
 def benchmark_v10() -> None:
     """Jalankan Laboratorium Benchmark Website Modern Kompleks 28+ URL AEGIS V10 (V9 1-Hop vs V10 Multi-Depth BFS)."""
@@ -701,12 +719,13 @@ def benchmark_v7(
 
 @app.command("eval-agents")
 def eval_agents() -> None:
-    """Jalankan Evaluasi Kognitif Empiris terhadap seluruh 16 agent AEGIS V7."""
+    """Jalankan Evaluasi Kognitif Empiris terhadap seluruh 16 agent AEGIS V11 (termasuk Cognitive Mode jujur)."""
     from aegis.intelligence.agent_evaluator import MultiAgentCognitiveEvaluator
 
     cards = MultiAgentCognitiveEvaluator().evaluate_all(Path.cwd())
-    tbl = Table(title=f"AEGIS V7 16-Agent Cognitive Evaluation ({len(cards)} agents)")
+    tbl = Table(title=f"AEGIS V11 16-Agent Cognitive Evaluation ({len(cards)} agents)")
     tbl.add_column("Agent ID", style="bold")
+    tbl.add_column("Cognitive Mode", style="magenta")
     tbl.add_column("Core")
     tbl.add_column("Quality", justify="right")
     tbl.add_column("Indep.", justify="right")
@@ -716,6 +735,7 @@ def eval_agents() -> None:
     for c in cards:
         tbl.add_row(
             c.agent_id,
+            c.cognitive_mode.value,
             "Yes" if c.active_in_core_pipeline else "No",
             f"{c.decision_quality_score:.2f}",
             f"{c.independence_score:.2f}",

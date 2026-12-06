@@ -51,13 +51,14 @@ class ReportQualityAssuranceGate:
         correlations: list[RiskCorrelation] | None = None,
         deferred_actions: list[DeferredAction] | None = None,
         consensus_report: ConsensusReport | None = None,
+        working_memory: dict[str, Any] | None = None,
         modes_used: list[str] | None = None,
         technical_md: str = "",
         business_md: str = "",
         report_json: str = "",
     ) -> ReportQaResult:
         issues: list[QaIssue] = []
-        checks_run = 16
+        checks_run = 17
 
         # QA-01: Every finding must carry non-empty sanitized evidence
         for f in findings:
@@ -469,6 +470,32 @@ class ReportQualityAssuranceGate:
                             f"belum diperiksa={ca.uninspected_budget_count + ca.uninspected_depth_count}, "
                             f"tidak dapat diakses={ca.inaccessible_count}), tetapi laporan teknis tidak mengungkapkan keterbatasan cakupan ini."
                         ),
+                    )
+                )
+
+        # QA-17: Cognitive Architecture Honesty & Unresolved Contradiction Guard (V11)
+        if working_memory:
+            wm_contras = list(working_memory.get("contradictions") or [])
+            for c_msg in wm_contras:
+                for f in findings:
+                    if f.finding_id in str(c_msg) and f.validation_status == FindingStatus.CONFIRMED:
+                        issues.append(
+                            QaIssue(
+                                check_id="QA-17-COGNITIVE-HONESTY-AND-CONTRADICTION",
+                                severity="ERROR",
+                                message=(
+                                    f"Temuan `{f.finding_id}` berstatus CONFIRMED padahal Working Memory mencatat "
+                                    f"kontradiksi terbuka: {c_msg}"
+                                ),
+                            )
+                        )
+            llm_n = int(working_memory.get("llm_calls_executed", 0))
+            if llm_n == 0 and technical_md and "diverifikasi oleh llm eksternal" in technical_md.lower():
+                issues.append(
+                    QaIssue(
+                        check_id="QA-17-COGNITIVE-HONESTY-AND-CONTRADICTION",
+                        severity="ERROR",
+                        message="Laporan mengklaim verifikasi LLM eksternal padahal Working Memory mencatat `llm_calls_executed=0`.",
                     )
                 )
 

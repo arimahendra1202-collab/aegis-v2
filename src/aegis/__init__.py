@@ -1,3 +1,3 @@
-"""AEGIS V10 — URL-First Multi-Depth Black-Box Security Posture, Complete Coverage Honesty & Adaptive Multi-Agent Platform."""
+"""AEGIS V11 — Neuro-Symbolic CoALA Cognitive Security Intelligence, Closed-Loop OODA Planning & Analogical Learning."""
 
-__version__ = "0.10.0"
+__version__ = "0.11.0"

@@ -170,6 +170,7 @@ class AegisOrchestrator:
         max_pages: int = 30,
         max_depth: int = 3,
         max_scripts: int = 15,
+        adaptive_followup: bool = True,
         request_active_testing: bool = False,
         restricted_paths: list[str] | None = None,
         enable_llm_reasoning: bool = False,
@@ -324,6 +325,10 @@ class AegisOrchestrator:
                     "success": r.success,
                     "duration_ms": r.duration_ms,
                     "model_tier": r.model_tier_used.value,
+                    "cognitive_mode": r.cognitive_mode_used.value,
+                    "memory_influenced": r.memory_influence_applied,
+                    "refinement_passes": r.refinement_passes,
+                    "belief_revisions": r.belief_revisions,
                     "tokens_used": r.tokens_used,
                     "summary": r.summary,
                 }
@@ -366,6 +371,63 @@ class AegisOrchestrator:
             if res.reflection:
                 reflections.append(res.reflection)
 
+        # V11 Closed-Loop OODA Evaluation & Adaptive Round-2 Probe via MasterOrchestratorAgent
+        orchestration_decisions: list[dict[str, Any]] = [
+            {
+                "round_number": 1,
+                "observation_summary": f"Pra-eksekusi: mode={modes_used}, max_pages={max_pages}, max_depth={max_depth}.",
+                "decision": "INITIAL_PLAN",
+                "reason": "Menjalankan observasi pasif Mode A/B (dan Mode C/D terotorisasi bila tersedia).",
+                "targets_queued": [norm_url],
+            }
+        ]
+        cognitive_hypotheses: list[dict[str, Any]] = []
+        if adaptive_followup and website_profile is not None:
+            adapt_res = self.run_agent(
+                "master_orchestrator",
+                AgentTask(
+                    task_id=f"adapt-{eng_id}",
+                    goal=f"Evaluate Round-1 discoveries and adapt follow-up plan for {domain}",
+                    engagement_id=eng_id,
+                    payload={
+                        "phase": "evaluate_and_adapt",
+                        "website_profile": website_profile,
+                        "findings": raw_findings,
+                    },
+                ),
+            )
+            _rec_tel(adapt_res)
+            if adapt_res.reflection:
+                reflections.append(adapt_res.reflection)
+            dec_obj = adapt_res.data.get("decision")
+            if isinstance(dec_obj, dict):
+                orchestration_decisions.append(dec_obj)
+            cognitive_hypotheses = list(adapt_res.data.get("hypotheses") or [])
+            followups = list(adapt_res.data.get("followup_urls") or [])
+            if followups:
+                r2_payload: dict[str, Any] = {
+                    "followup_urls": followups,
+                    "website_profile": website_profile,
+                    "sandbox_localhost_only": sandbox_localhost_only,
+                }
+                if eff_contract is not None:
+                    r2_payload["contract"] = eff_contract.model_dump(mode="json")
+                r2_res = self.run_agent(
+                    "security_audit",
+                    AgentTask(
+                        task_id=f"web-audit-r2-{eng_id}",
+                        goal=f"Round-2 adaptive passive probe ({len(followups)} candidates) for {domain}",
+                        engagement_id=eng_id,
+                        payload=r2_payload,
+                    ),
+                )
+                _rec_tel(r2_res)
+                raw_findings.extend(r2_res.findings)
+                if "website_profile" in r2_res.data:
+                    website_profile = r2_res.data["website_profile"]
+                if r2_res.reflection:
+                    reflections.append(r2_res.reflection)
+
         # V8/V10 Multi-Layer Context & Standards Corroboration via AutonomousResearchAgent
         tech_names = [
             str(t.get("name", ""))
@@ -399,16 +461,20 @@ class AegisOrchestrator:
         if research_res.reflection:
             reflections.append(research_res.reflection)
 
-        # V5/V10 Intelligence Pipeline: Validation -> Root Cause + STRIDE + Correlation + CVSS ->
-        # Context-Aware Remediation + Threat Chain + 8-Q Defense Mapping + Business Explainer ->
-        # 15-Domain Coverage Matrix -> 3-Report System (A/B/C) + 16-Check Independent QA Gate
+        # V11 CoALA Cognitive Pipeline: Validation (Pass 1->2 Contradiction & Prior Calibration) ->
+        # Root Cause + Working Memory + Analogical Transfer + STRIDE + Correlation + CVSS + Hybrid LLM ->
+        # Context-Aware Remediation + Analogical Case Transfer -> Consensus -> 17-Check QA Gate -> Continuous Learning
         val_res = self.run_agent(
             "finding_validation",
             AgentTask(
                 task_id=f"val-{eng_id}",
-                goal="Validate, deduplicate, sanitize, and calibrate statuses",
+                goal="Validate, check cross-artifact contradictions, recall error priors, and revise beliefs",
                 engagement_id=eng_id,
-                payload={"findings": raw_findings, "research_brief": research_res.data},
+                payload={
+                    "findings": raw_findings,
+                    "website_profile": website_profile,
+                    "research_brief": research_res.data,
+                },
             ),
         )
         _rec_tel(val_res)
@@ -419,7 +485,7 @@ class AegisOrchestrator:
             "root_cause_analysis",
             AgentTask(
                 task_id=f"rca-{eng_id}",
-                goal="Run V10 3-Tier Root Cause, STRIDE Threat Modeling, Risk Correlation & CVSS Calibration",
+                goal="Run V11 CoALA Working Memory, 3-Tier RCA, Dynamic Graph Paths & Hybrid Reasoning",
                 engagement_id=eng_id,
                 payload={
                     "findings": val_res.findings,
@@ -427,6 +493,12 @@ class AegisOrchestrator:
                     "has_source_access": allow_mode_d,
                     "online_threat_intel": online_threat_intel,
                     "research_brief": research_res.data,
+                    "contradictions": val_res.data.get("contradictions", []),
+                    "belief_revisions": val_res.data.get("belief_revisions", 0),
+                    "hypotheses": cognitive_hypotheses,
+                    "orchestration_decisions": orchestration_decisions,
+                    "enable_llm_reasoning": enable_llm_reasoning,
+                    "data_policy": eff_contract.data_handling.model_dump(mode="json") if eff_contract else None,
                 },
             ),
         )
@@ -438,7 +510,7 @@ class AegisOrchestrator:
             "remediation",
             AgentTask(
                 task_id=f"rem-{eng_id}",
-                goal="Build V10 Context-Aware Remediation, Threat Chains, Defense Mapping & Business Explanations",
+                goal="Build V11 Stack-Aware + Analogical-Transfer Remediation, Threat Chains & Business Explanations",
                 engagement_id=eng_id,
                 payload={
                     "findings": rca_res.findings,
@@ -451,6 +523,11 @@ class AegisOrchestrator:
         if rem_res.reflection:
             reflections.append(rem_res.reflection)
 
+        working_memory = dict(rca_res.data.get("working_memory") or {})
+        applied_cases = list(rem_res.data.get("applied_analogical_case_ids") or [])
+        if working_memory is not None and applied_cases:
+            working_memory["memory_transfers_applied"] = applied_cases
+
         profile_obj = WebsiteProfile.model_validate(website_profile) if website_profile else None
         threat_objs = [ThreatScenario.model_validate(t) for t in rca_res.data.get("threats", [])]
         consensus_findings, consensus_report = MultiAgentConsensusEngine().evaluate(
@@ -458,7 +535,7 @@ class AegisOrchestrator:
             profile=profile_obj,
             threats=threat_objs,
         )
-        reasoning_brief = HybridReasoningEngine(self.router).synthesize_architectural_brief(
+        reasoning_brief = rca_res.data.get("reasoning_brief") or HybridReasoningEngine(self.router).synthesize_architectural_brief(
             findings=consensus_findings,
             profile=profile_obj,
             data_policy=eff_contract.data_handling if eff_contract else None,
@@ -476,7 +553,7 @@ class AegisOrchestrator:
             "professional_reporting",
             AgentTask(
                 task_id=f"rep-{eng_id}",
-                goal="Generate V6 3-Report System (Business Owner, Technical, Internal AI) with 14-Check QA Gate",
+                goal="Generate V11 3-Report System (Business Owner, Technical, Internal AI) with 17-Check QA Gate",
                 engagement_id=eng_id,
                 payload={
                     "contract": eff_contract.model_dump(mode="json") if eff_contract else None,
@@ -487,6 +564,7 @@ class AegisOrchestrator:
                     "deferred_actions": [d.model_dump(mode="json") for d in deferred_actions],
                     "coverage_matrix": [c.model_dump(mode="json") for c in coverage_matrix],
                     "consensus_report": consensus_report.model_dump(mode="json"),
+                    "working_memory": working_memory,
                     "agent_telemetry": agent_telemetry,
                     "modes_used": modes_used,
                     "output_dir": str(output_dir or (self.root_dir / "reports")),
@@ -504,9 +582,13 @@ class AegisOrchestrator:
             "continuous_learning",
             AgentTask(
                 task_id=f"learn-{eng_id}",
-                goal="Persist reflections and error learning to SQLite",
+                goal="Persist causal reflections, calibration priors & analogical principles to SQLite",
                 engagement_id=eng_id,
-                payload={"reflections": reflections},
+                payload={
+                    "reflections": reflections,
+                    "validated_findings": consensus_findings,
+                    "website_profile": website_profile,
+                },
             ),
         )
 
@@ -520,7 +602,10 @@ class AegisOrchestrator:
             "correlations": rca_res.data.get("correlations", []),
             "remediation_roadmap": rem_res.data.get("remediation_roadmap", []),
             "applied_strategy_ids": rem_res.data.get("applied_strategy_ids", []),
+            "applied_analogical_case_ids": applied_cases,
             "orchestration_plan": plan_res.data,
+            "orchestration_decisions": orchestration_decisions,
+            "working_memory": working_memory,
             "research_brief": research_res.data,
             "agent_telemetry": agent_telemetry,
             "reasoning_brief": reasoning_brief,
@@ -530,6 +615,7 @@ class AegisOrchestrator:
             "deferred_actions": deferred_actions,
             "report_files": rep_res.data.get("files", {}),
             "reflections_stored": learn_res.data.get("stored_reflections", 0),
+            "distilled_analogical_cases": learn_res.data.get("distilled_cases", []),
         }
 
     def run_audit_pipeline(

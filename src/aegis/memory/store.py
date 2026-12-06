@@ -618,6 +618,46 @@ class AegisMemoryStore:
                 strategies = strategies
         return strategies
 
+    def list_verified_by_topic_prefix(
+        self,
+        topic_prefix: str,
+        *,
+        layer: str | None = None,
+        limit: int = 50,
+    ) -> list[dict[str, Any]]:
+        """Loads active verified memory rows matching a topic prefix across process restarts."""
+        self.expire_stale_entries()
+        with self._connect() as conn:
+            if layer:
+                rows = conn.execute(
+                    """
+                    SELECT * FROM memory_entries
+                    WHERE layer = ? AND topic LIKE ? AND epistemic_status = 'VERIFIED_FACT'
+                    ORDER BY confidence DESC, updated_at DESC
+                    LIMIT ?
+                    """,
+                    (layer, f"{topic_prefix}%", limit),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    """
+                    SELECT * FROM memory_entries
+                    WHERE topic LIKE ? AND epistemic_status = 'VERIFIED_FACT'
+                    ORDER BY confidence DESC, updated_at DESC
+                    LIMIT ?
+                    """,
+                    (f"{topic_prefix}%", limit),
+                ).fetchall()
+        out: list[dict[str, Any]] = []
+        for r in rows:
+            item = dict(r)
+            try:
+                item["context"] = json.loads(str(item.get("context_json") or "{}"))
+            except (ValueError, TypeError):
+                item["context"] = {}
+            out.append(item)
+        return out
+
     def search(
         self,
         query: str,

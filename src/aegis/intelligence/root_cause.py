@@ -170,6 +170,18 @@ ROOT_CAUSE_KNOWLEDGE: dict[str, dict[str, object]] = {
             "https://owasp.org/Top10/A10_2025-Mishandling_of_Exceptional_Conditions/",
         ],
     },
+    "CWE-200": {
+        "category": RootCauseCategory.DEPLOYMENT,
+        "failed_control": "API Specification & Metadata Exposure Boundary (OWASP API9:2023)",
+        "problem": "Spesifikasi OpenAPI/Swagger atau metadata endpoint internal tetap dipublikasikan secara bebas di lingkungan produksi.",
+        "scenario": "Pihak luar dapat memetakan seluruh rute API, skema payload, dan operasi sensitif tanpa perlu menebak struktur aplikasi.",
+        "user_impact": "Mempercepat penargetan endpoint kritis jika terdapat kontrol autentikasi atau otorisasi yang lemah.",
+        "external_boundary": "Pemeriksaan eksternal memverifikasi spesifikasi yang tersedia publik; apakah endpoint di dalamnya dilindungi autentikasi backend tetap membutuhkan Mode C/D.",
+        "refs": [
+            "https://cwe.mitre.org/data/definitions/200.html",
+            "https://owasp.org/API-Security/editions/2023/en/0xa9-improper-inventory-management/",
+        ],
+    },
     "CWE-284": {
         "category": RootCauseCategory.AUTHORIZATION_DESIGN,
         "failed_control": "External Resource Ownership & Access Control Governance",

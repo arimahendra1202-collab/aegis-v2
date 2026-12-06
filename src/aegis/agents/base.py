@@ -11,7 +11,13 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from aegis.models import AgentResult, AgentTask, ModelTier, ReflectionRecord
+from aegis.models import (
+    AgentResult,
+    AgentTask,
+    CognitiveArchitectureMode,
+    ModelTier,
+    ReflectionRecord,
+)
 
 if TYPE_CHECKING:
     from aegis.discovery.engine import DiscoveryEngine, SkillInspector
@@ -43,6 +49,7 @@ class BaseAgent(ABC):
     role: str
     permissions: tuple[str, ...]
     preferred_tier: ModelTier = ModelTier.TIER_0_DETERMINISTIC
+    cognitive_mode: CognitiveArchitectureMode = CognitiveArchitectureMode.DETERMINISTIC_GUARD
     success_criteria: str
     max_refinement_passes: int = 2
 
@@ -60,6 +67,7 @@ class BaseAgent(ABC):
                 errors=[err],
                 duration_ms=round((time.perf_counter() - t0) * 1000, 2),
                 model_tier_used=self.preferred_tier,
+                cognitive_mode_used=self.cognitive_mode,
                 self_evaluation_passed=False,
             )
             res.reflection = self.reflect(res)
@@ -73,8 +81,12 @@ class BaseAgent(ABC):
             "hypotheses": [],
         }
         try:
-            recalled_ctx = ctx.memory.recall_for_agent(self.agent_id, task.goal, limit=3)
-            recalled_count = len(recalled_ctx["verified_facts"]) + len(recalled_ctx["known_errors"])
+            recalled_ctx = ctx.memory.recall_for_agent(self.agent_id, task.goal, limit=4)
+            recalled_count = (
+                len(recalled_ctx["verified_facts"])
+                + len(recalled_ctx["known_errors"])
+                + len(recalled_ctx["hypotheses"])
+            )
         except Exception:
             recalled_count = 0
 
@@ -82,9 +94,10 @@ class BaseAgent(ABC):
         working_payload["_recalled_memory"] = recalled_ctx
         working_task = task.model_copy(update={"payload": working_payload})
 
-        # Stage 2 & 3: Execute -> Self-Evaluate -> Bounded Refinement (max_refinement_passes)
+        # Stage 2 & 3: Execute -> Self-Evaluate -> Bounded Refinement (Pass 2 feeds concrete critique!)
         passes = 0
         eval_passed = False
+        revisions_acc = 0
         res: AgentResult | None = None
         for attempt in range(1, max(1, self.max_refinement_passes) + 1):
             passes = attempt
@@ -99,23 +112,30 @@ class BaseAgent(ABC):
                     summary=f"Eksekusi gagal: {exc}",
                     errors=[f"{type(exc).__name__}: {exc}"],
                     model_tier_used=self.preferred_tier,
+                    cognitive_mode_used=self.cognitive_mode,
                     self_evaluation_passed=False,
                 )
                 break
 
+            revisions_acc += int(res.belief_revisions or 0)
             eval_passed, feedback = self.self_evaluate(res)
             if eval_passed or not res.success or attempt >= self.max_refinement_passes:
                 break
-            # Feed self-evaluation critique back into the next bounded refinement pass
+            # Feed self-evaluation critique + Pass-1 result back into Pass 2 belief revision!
             next_payload = dict(working_task.payload)
             next_payload["_self_eval_feedback"] = feedback
+            next_payload["_previous_findings"] = res.findings
+            next_payload["_previous_data"] = res.data
             working_task = working_task.model_copy(update={"payload": next_payload})
 
         assert res is not None  # nosec B101 - loop executes at least once
         res.duration_ms = round((time.perf_counter() - t0) * 1000, 2)
         res.recalled_lessons_count = recalled_count
+        if res.cognitive_mode_used == CognitiveArchitectureMode.DETERMINISTIC_GUARD:
+            res.cognitive_mode_used = self.cognitive_mode
         res.self_evaluation_passed = eval_passed if res.success else False
         res.refinement_passes = passes
+        res.belief_revisions = max(revisions_acc, passes - 1 if eval_passed and passes > 1 else 0)
         res.reflection = self.reflect(res)
         return res
 
@@ -135,15 +155,17 @@ class BaseAgent(ABC):
         return True, "Memenuhi kriteria evaluasi mandiri."
 
     def reflect(self, result: AgentResult) -> ReflectionRecord:
-        """Default Observe -> Evaluate -> Reflect hook producing actionable learning records."""
+        """Causal Observe -> Evaluate -> Reflect hook capturing cognitive mode, memory influence & revisions."""
         if result.success and result.self_evaluation_passed:
             return ReflectionRecord(
                 agent_id=self.agent_id,
                 task_id=result.task_id,
                 outcome="SUCCESS",
                 lesson_learned=(
-                    f"{self.role} menyelesaikan tugas '{result.task_id}' dalam {result.duration_ms} ms "
-                    f"(recalled={result.recalled_lessons_count}, passes={result.refinement_passes})."
+                    f"[{result.cognitive_mode_used.value}] {self.role} | "
+                    f"memory_applied={result.memory_influence_applied} (recalled={result.recalled_lessons_count}) | "
+                    f"revisions={result.belief_revisions} | passes={result.refinement_passes} | "
+                    f"summary={result.summary[:160]}"
                 ),
             )
         err_text = "; ".join(result.errors) or result.summary

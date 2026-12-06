@@ -14,11 +14,14 @@ from pathlib import Path
 from typing import Any
 
 from aegis.governance.sanitizer import UntrustedDataSanitizer
+from aegis.intelligence.analogical_memory import AnalogicalReasoningEngine
 from aegis.intelligence.reasoning_engine import AutoStrategyDistiller
 from aegis.memory.store import AegisMemoryStore
 from aegis.models import (
     AegisFinding,
+    CognitiveWorkingMemorySnapshot,
     DeferredAction,
+    FindingStatus,
     HostAiOverlay,
     ModelTier,
     PatchValidationResult,
@@ -82,11 +85,18 @@ class HostAiParallelBridge:
             SecurityCoverageItem.model_validate(c)
             for c in (raw_report.get("coverage_matrix") or [])
         ]
+        raw_wm = raw_report.get("working_memory")
+        wm = (
+            CognitiveWorkingMemorySnapshot.model_validate(raw_wm)
+            if isinstance(raw_wm, dict) and raw_wm
+            else CognitiveWorkingMemorySnapshot(facts_count=sum(1 for f in findings if f.validation_status == FindingStatus.CONFIRMED))
+        )
 
-        # 1. Merge finding-level parallel AI enrichments (strictly sanitized, never overwriting raw evidence!)
+        # 1. Merge finding-level parallel AI reasoning & evidence-gated belief challenges
         enrichment_by_id = {e.finding_id: e for e in overlay.finding_enrichments}
         enriched_findings: list[AegisFinding] = []
         enriched_count = 0
+        host_revisions = 0
         for f in findings:
             enr = enrichment_by_id.get(f.finding_id)
             if not enr:
@@ -97,6 +107,17 @@ class HostAiParallelBridge:
             meta = dict(f.metadata)
             meta["enriched_by_host_ai"] = True
             meta["host_ai_operator"] = overlay.operator_ai
+
+            # Evidence-gated Host-AI belief revision (can DOWNGRADE overclaims to POTENTIAL, never force empty CONFIRMED!)
+            if enr.proposed_validation_status:
+                prop = enr.proposed_validation_status.strip().upper()
+                if prop in {"POTENTIAL", "NOT_ASSESSED", "INFORMATIONAL"} and f.validation_status == FindingStatus.CONFIRMED:
+                    updates["validation_status"] = FindingStatus(prop)
+                    meta["host_ai_status_challenge"] = f"Downgraded {f.validation_status.value} -> {prop}"
+                    host_revisions += 1
+                elif prop == "CONFIRMED" and len((f.sanitized_evidence or "").strip()) >= 8 and f.confidence >= 0.85:
+                    updates["validation_status"] = FindingStatus.CONFIRMED
+
             updates["metadata"] = meta
 
             rc_note = self._clean(enr.deep_root_cause_note)
@@ -132,7 +153,30 @@ class HostAiParallelBridge:
 
             enriched_findings.append(f.model_copy(update=updates))
 
-        # 2. Append any new conceptual threats identified by Host-AI Threat Researcher (deduplicated)
+        # 2. Merge Host-AI Cognitive Hypotheses into Shared CoALA Working Memory & Analogical Memory
+        existing_hids = {h.hypothesis_id for h in wm.hypotheses}
+        merged_hyps = list(wm.hypotheses)
+        for h in overlay.proposed_hypotheses:
+            if h.hypothesis_id not in existing_hids:
+                merged_hyps.append(h.model_copy(update={"source": overlay.operator_ai}))
+                existing_hids.add(h.hypothesis_id)
+
+        stored_cases: list[str] = []
+        if memory is not None and overlay.proposed_cases:
+            analogy = AnalogicalReasoningEngine(memory)
+            for case in overlay.proposed_cases:
+                if analogy.store_verified_case(case, source=f"host_ai_parallel:{overlay.operator_ai}"):
+                    stored_cases.append(case.case_id)
+
+        updated_wm = wm.model_copy(
+            update={
+                "hypotheses": merged_hyps,
+                "belief_revisions_count": wm.belief_revisions_count + host_revisions,
+                "memory_transfers_applied": sorted(set(wm.memory_transfers_applied) | set(stored_cases)),
+            }
+        )
+
+        # 2b. Append any new conceptual threats identified by Host-AI Threat Researcher (deduplicated)
         existing_tids = {t.threat_id for t in threats}
         for raw_t in overlay.additional_threats:
             t_obj = ThreatScenario.model_validate(raw_t)
@@ -217,6 +261,7 @@ class HostAiParallelBridge:
             deferred_actions=deferred,
             patch_validations=patch_vals,
             coverage_matrix=coverage,
+            working_memory=updated_wm.model_dump(mode="json"),
             modes_used=modes_used,
             agent_telemetry=agent_telemetry,
             host_ai_meta=host_ai_meta,
@@ -242,6 +287,8 @@ class HostAiParallelBridge:
             "active_host_ai_seats": host_ai_meta["active_seats"],
             "lessons_stored": lessons_stored,
             "distilled_strategies": distilled_ids,
+            "distilled_analogical_cases": stored_cases,
+            "host_ai_belief_revisions": host_revisions,
             "qa_result": qa_res.model_dump(mode="json") if qa_res else None,
             "report_files": {k: str(v) for k, v in files.items()},
         }

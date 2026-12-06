@@ -19,9 +19,12 @@ from aegis.auditors.passive_web import PassiveWebAuditor
 from aegis.auditors.supply_chain import SupplyChainAuditor
 from aegis.auditors.threat_intel import ThreatIntelEnricher
 from aegis.discovery.engine import evaluate_license
+from aegis.intelligence.analogical_memory import AnalogicalReasoningEngine, infer_weakness_mechanism
 from aegis.intelligence.business_explainer import BusinessOwnerExplanationEngine
+from aegis.intelligence.cognitive_core import CognitiveWorkingMemoryEngine
 from aegis.intelligence.correlation import RiskCorrelationEngine
 from aegis.intelligence.patch_validator import PatchValidationEngine
+from aegis.intelligence.reasoning_engine import HybridReasoningEngine
 from aegis.intelligence.remediation import RemediationIntelligenceEngine
 from aegis.intelligence.root_cause import RootCauseIntelligenceEngine
 from aegis.intelligence.scoring import calibrate_finding_scoring
@@ -31,7 +34,9 @@ from aegis.models import (
     AegisFinding,
     AgentResult,
     AgentTask,
+    AnalogicalCase,
     AuthorizationContract,
+    CognitiveArchitectureMode,
     FindingStatus,
     ModelTier,
     Severity,
@@ -119,7 +124,8 @@ class MasterOrchestratorAgent(BaseAgent):
     role = "Master Orchestrator Agent"
     permissions = ("orchestrate", "read_registry", "read_memory")
     preferred_tier = ModelTier.TIER_0_DETERMINISTIC
-    success_criteria = "Menyusun DAG eksekusi berbasis risiko, memeriksa kill switch, strategi memori, dan batas Scope Guardian."
+    cognitive_mode = CognitiveArchitectureMode.SYMBOLIC_COALA_LOOP
+    success_criteria = "Closed-loop OODA planner: menyusun DAG awal, mengevaluasi temuan & hipotesis Round 1, dan mengadaptasi Round 2 berbasis bukti."
 
     def execute(self, ctx: AgentContext, task: AgentTask) -> AgentResult:
         if ctx.guardian.is_kill_switch_active():
@@ -128,8 +134,40 @@ class MasterOrchestratorAgent(BaseAgent):
                 role=self.role,
                 task_id=task.task_id,
                 success=False,
+                cognitive_mode_used=self.cognitive_mode,
                 summary="Orkestrasi dibatalkan: Emergency KILL_SWITCH aktif.",
                 errors=["kill_switch_active"],
+            )
+
+        phase = str(task.payload.get("phase") or "plan").lower()
+        recalled = task.payload.get("_recalled_memory") or {}
+        if phase == "evaluate_and_adapt":
+            raw_prof = task.payload.get("website_profile")
+            profile = WebsiteProfile.model_validate(raw_prof) if raw_prof else None
+            obs_findings = [
+                f if isinstance(f, AegisFinding) else AegisFinding.model_validate(f)
+                for f in (task.payload.get("findings") or [])
+            ]
+            hypotheses, followups, decision = CognitiveWorkingMemoryEngine.build_hypotheses_and_followups(
+                profile, obs_findings
+            )
+            return AgentResult(
+                agent_id=self.agent_id,
+                role=self.role,
+                task_id=task.task_id,
+                success=True,
+                cognitive_mode_used=self.cognitive_mode,
+                memory_influence_applied=bool(recalled.get("verified_facts") or recalled.get("known_errors")),
+                summary=(
+                    f"Closed-Loop Evaluasi Round 1 -> Keputusan `{decision.decision}` "
+                    f"({len(followups)} target adaptif Round 2, {len(hypotheses)} hipotesis Working Memory)."
+                ),
+                data={
+                    "phase": "evaluate_and_adapt",
+                    "decision": decision.model_dump(mode="json"),
+                    "followup_urls": followups,
+                    "hypotheses": [h.model_dump(mode="json") for h in hypotheses],
+                },
             )
 
         target_url = str(task.payload.get("target_url") or "")
@@ -137,42 +175,55 @@ class MasterOrchestratorAgent(BaseAgent):
         has_contract = bool(task.payload.get("has_contract", False))
         has_source = bool(task.payload.get("has_source_access", False))
         request_active = bool(task.payload.get("request_active_testing", False))
+        recalled_known_errors = list(recalled.get("known_errors") or [])
 
         strategies = ctx.memory.load_verified_strategies()
+        cases = AnalogicalReasoningEngine(ctx.memory).load_verified_cases()
         open_errors = ctx.memory.list_open_errors(limit=10)
         mem_stats = ctx.memory.stats()
         reg_summary = ctx.registry.summary()
 
+        # Adaptive initial crawl tuning from recalled episodic errors/history
+        rec_max_pages = int(task.payload.get("max_pages", 30))
+        rec_max_depth = int(task.payload.get("max_depth", 3))
+        mem_influenced = bool(strategies or cases or recalled_known_errors)
+
         stages: list[dict[str, Any]] = [
             {"stage": 1, "agent": "scope_guardian", "action": "Verifikasi batas otorisasi & mode operasi non-blocking"},
-            {"stage": 2, "agent": "security_audit", "action": f"Observasi bukti teknis ({', '.join(modes_requested) or 'MODE_A/B/D'})"},
+            {"stage": 2, "agent": "security_audit", "action": f"Observasi Round 1 ({', '.join(modes_requested) or 'MODE_A/B/D'})"},
+            {"stage": 3, "agent": "master_orchestrator", "action": "Closed-Loop OODA Evaluasi Round 1 -> Adaptasi Probe Round 2"},
         ]
         if has_source:
             stages.append({"stage": 2, "agent": "supply_chain_security", "action": "Audit manifest dependensi, SPDX & SBOM (paralel)"})
         stages.extend(
             [
-                {"stage": 3, "agent": "autonomous_research", "action": "Koroborasi konteks memori 8-lapis & standar OWASP/RFC"},
-                {"stage": 4, "agent": "finding_validation", "action": "Deduplikasi, sanitasi secret/PII, kalibrasi status"},
-                {"stage": 5, "agent": "root_cause_analysis", "action": "RCA, STRIDE, korelasi risiko & FIRST CVSS v3.1"},
-                {"stage": 6, "agent": "remediation", "action": f"5-Layer Remediation + {len(strategies)} strategi adaptif terverifikasi"},
-                {"stage": 7, "agent": "professional_reporting", "action": "Konsensus berbasis bukti + 16-Check QA Gate + 3-Report System"},
-                {"stage": 8, "agent": "continuous_learning", "action": "Persistensi refleksi epistemik & distilasi strategi terverifikasi"},
+                {"stage": 4, "agent": "autonomous_research", "action": "Koroborasi konteks memori 8-lapis, kasus analogis & standar OWASP/RFC"},
+                {"stage": 5, "agent": "finding_validation", "action": "Validasi lintas-artefak, deteksi kontradiksi, & revisi keyakinan Pass 1->2"},
+                {"stage": 6, "agent": "root_cause_analysis", "action": "RCA 3-Tier, CoALA Working Memory, Graph Attack-Path & Hybrid Reasoning"},
+                {"stage": 7, "agent": "remediation", "action": f"5-Layer Remediation + {len(strategies)} strategi & {len(cases)} prinsip analogis"},
+                {"stage": 8, "agent": "professional_reporting", "action": "Konsensus berbasis bukti + 17-Check QA Gate + 3-Report System"},
+                {"stage": 9, "agent": "continuous_learning", "action": "Persistensi refleksi kausal, prior kalibrasi & distilasi prinsip analogis"},
             ]
         )
 
         pre_flight_warnings: list[str] = []
         if request_active and not has_contract:
             pre_flight_warnings.append("Mode C (Active) diminta tanpa AuthorizationContract — akan ditunda non-blocking oleh Scope Guardian.")
-        if open_errors:
-            pre_flight_warnings.append(f"Terdapat {len(open_errors)} error terbuka di SQLite error_tracking yang perlu verifikasi regresi.")
+        if open_errors or recalled_known_errors:
+            pre_flight_warnings.append(
+                f"Terdapat {len(open_errors)} error terbuka & {len(recalled_known_errors)} prior warning memori yang harus dicek saat validasi."
+            )
 
         plan = {
             "goal": task.goal,
             "target_url": target_url,
             "modes_planned": modes_requested or ["MODE_A_PASSIVE_INTEL", "MODE_B_DEEP_WEBSITE"],
             "execution_stages": stages,
+            "recommended_max_pages": rec_max_pages,
+            "recommended_max_depth": rec_max_depth,
             "applicable_strategies_count": len(strategies),
             "applicable_strategy_ids": [s.strategy_id for s in strategies],
+            "analogical_cases_ready": len(cases),
             "open_error_guards": len(open_errors),
             "pre_flight_warnings": pre_flight_warnings,
             "registry_summary": reg_summary,
@@ -186,8 +237,10 @@ class MasterOrchestratorAgent(BaseAgent):
             role=self.role,
             task_id=task.task_id,
             success=True,
+            cognitive_mode_used=self.cognitive_mode,
+            memory_influence_applied=mem_influenced,
             summary=(
-                f"DAG orkestrasi ({len(stages)} tahap, {len(strategies)} strategi adaptif siap) "
+                f"DAG OODA ({len(stages)} tahap, {len(strategies)} strategi + {len(cases)} kasus analogis siap) "
                 f"tersusun untuk: {task.goal}"
             ),
             data=plan,
@@ -199,7 +252,8 @@ class AutonomousResearchAgent(BaseAgent):
     role = "Autonomous Research Agent"
     permissions = ("net_public_research", "read_memory", "write_memory_semantic")
     preferred_tier = ModelTier.TIER_0_DETERMINISTIC
-    success_criteria = "Melakukan koroborasi lintas 8 lapisan memori epistemik, capability registry, dan standar OWASP/CWE/RFC."
+    cognitive_mode = CognitiveArchitectureMode.SYMBOLIC_COALA_LOOP
+    success_criteria = "Melakukan koroborasi lintas 8 lapisan memori epistemik, kasus analogis, capability registry, dan standar OWASP/CWE/RFC."
 
     def execute(self, ctx: AgentContext, task: AgentTask) -> AgentResult:
         query = str(task.payload.get("query") or task.goal).strip()
@@ -746,7 +800,7 @@ class SecurityAuditAgent(BaseAgent):
                 )
             meta["website_profile"] = profile.model_dump(mode="json")
 
-            # Mode C — Authorized Non-Destructive Active Verification (STRICTLY contract-gated!)
+        # Mode C — Authorized Non-Destructive Active Verification (STRICTLY contract-gated!)
             if bool(task.payload.get("run_authorized_active", False)) and contract is not None:
                 act_res = AuthorizedActiveAuditor(ctx.guardian).probe_target(
                     url,
@@ -756,6 +810,20 @@ class SecurityAuditAgent(BaseAgent):
                 )
                 findings.extend(act_res["findings"])
                 meta["authorized_active"] = {k: v for k, v in act_res.items() if k != "findings"}
+
+        elif "followup_urls" in task.payload and "website_profile" in task.payload:
+            # Closed-Loop Round 2 Adaptive Probe dispatched by MasterOrchestratorAgent
+            deep_analyzer = DeepWebsiteAnalyzer(ctx.guardian)
+            base_prof = WebsiteProfile.model_validate(task.payload["website_profile"])
+            updated_prof, new_findings, verified_urls = deep_analyzer.probe_adaptive_followups(
+                base_prof,
+                [str(u) for u in (task.payload.get("followup_urls") or [])],
+                contract=contract,
+                sandbox_localhost_only=sandbox_local,
+            )
+            findings.extend(new_findings)
+            meta["website_profile"] = updated_prof.model_dump(mode="json")
+            meta["round2_verified_urls"] = verified_urls
 
         elif "target_url" in task.payload:
             web_res = PassiveWebAuditor(ctx.guardian).audit_url(
@@ -819,41 +887,144 @@ class FindingValidationAgent(BaseAgent):
     role = "Finding Validation Agent"
     permissions = ("read_findings", "sanitize_evidence")
     preferred_tier = ModelTier.TIER_0_DETERMINISTIC
-    success_criteria = "Deduplikasi, sanitasi secret/prompt-injection, dan kalibrasi CONFIRMED/POTENTIAL/INFORMATIONAL/NOT_ASSESSED."
+    cognitive_mode = CognitiveArchitectureMode.SYMBOLIC_COALA_LOOP
+    success_criteria = (
+        "Deduplikasi, sanitasi secret/prompt-injection, kalibrasi prior memori, deteksi kontradiksi lintas-artefak, "
+        "serta self-evaluation + Pass-2 belief revision bila ditemukan klaim bermasalah."
+    )
 
     def execute(self, ctx: AgentContext, task: AgentTask) -> AgentResult:
         raw_items = task.payload.get("findings") or []
+        raw_profile = task.payload.get("website_profile")
+        profile = WebsiteProfile.model_validate(raw_profile) if raw_profile else None
+        research_brief = task.payload.get("research_brief") or {}
+        recalled = task.payload.get("_recalled_memory") or {}
+        known_errors = list(recalled.get("known_errors") or []) + list(research_brief.get("known_error_warnings") or [])
+        self_eval_feedback = str(task.payload.get("_self_eval_feedback") or "")
+
+        analogical = AnalogicalReasoningEngine(ctx.memory)
         dedup: dict[tuple[str, str], AegisFinding] = {}
         redacted_total = 0
+        mem_influenced = False
+        revisions = 0
 
         for item in raw_items:
             f = item if isinstance(item, AegisFinding) else AegisFinding.model_validate(item)
             san = ctx.sanitizer.sanitize(f.sanitized_evidence)
             redacted_total += san.secrets_redacted
             status = f.validation_status
+            conf = f.confidence
+            meta = dict(f.metadata)
+
             if status in {FindingStatus.INDICATION, FindingStatus.HYPOTHESIS}:
                 status = FindingStatus.POTENTIAL
             if f.severity == Severity.INFO and status != FindingStatus.NOT_ASSESSED:
                 status = FindingStatus.INFORMATIONAL
-            elif f.confidence < 0.85 and status == FindingStatus.CONFIRMED:
+            elif conf < 0.85 and status == FindingStatus.CONFIRMED:
                 status = FindingStatus.POTENTIAL
+
+            # Recall empirical false-positive / overclaim priors from SQLite `evaluation` layer
+            prior = analogical.get_validation_prior(f.finding_id)
+            if prior and float(prior.get("confidence_penalty", 0.0)) > 0.0:
+                pen = float(prior["confidence_penalty"])
+                conf = round(max(0.30, conf - pen), 2)
+                meta["validation_prior_penalty"] = pen
+                mem_influenced = True
+                if conf < 0.85 and status == FindingStatus.CONFIRMED:
+                    status = FindingStatus.POTENTIAL
+                    revisions += 1
+
             updated = f.model_copy(
-                update={"sanitized_evidence": san.sanitized_text, "validation_status": status}
+                update={
+                    "sanitized_evidence": san.sanitized_text,
+                    "validation_status": status,
+                    "confidence": conf,
+                    "metadata": meta,
+                }
             )
             key = (updated.finding_id, updated.affected_component)
             if key not in dedup or updated.confidence > dedup[key].confidence:
                 dedup[key] = updated
 
         validated = list(dedup.values())
+
+        # Cross-Artifact & Known-Error Contradiction Check (active in CoALA Working Memory!)
+        contradictions = CognitiveWorkingMemoryEngine.detect_cross_artifact_contradictions(
+            validated, profile, known_errors=known_errors
+        )
+
+        # Genuine Pass-2 Self-Correction when Pass 1 failed `self_evaluate()`!
+        if self_eval_feedback and contradictions:
+            revised_list: list[AegisFinding] = []
+            for f in validated:
+                matched_c = [c for c in contradictions if f.finding_id in c]
+                if matched_c:
+                    mem_influenced = True
+                    revisions += 1
+                    new_meta = dict(f.metadata)
+                    new_meta["belief_revised_in_pass2"] = True
+                    new_meta["contradiction_notes"] = matched_c
+                    revised_list.append(
+                        f.model_copy(
+                            update={
+                                "validation_status": FindingStatus.POTENTIAL,
+                                "confidence": round(min(f.confidence, 0.58), 2),
+                                "additional_info_needed": (
+                                    f"Kontradiksi/prior error terdeteksi saat self-evaluation: {'; '.join(matched_c)}"
+                                ),
+                                "metadata": new_meta,
+                            }
+                        )
+                    )
+                else:
+                    revised_list.append(f)
+            validated = revised_list
+            # Re-evaluate contradictions after revision (known-error CONFIRMED flags cleared!)
+            contradictions = [
+                c
+                for c in CognitiveWorkingMemoryEngine.detect_cross_artifact_contradictions(
+                    validated, profile, known_errors=known_errors
+                )
+                if "KNOWN_ERROR_MATCH" not in c
+            ]
+
         return AgentResult(
             agent_id=self.agent_id,
             role=self.role,
             task_id=task.task_id,
             success=True,
-            summary=f"Validasi selesai: {len(validated)} temuan unik (secret teredaksi: {redacted_total}).",
-            data={"deduplicated_count": len(validated), "secrets_redacted": redacted_total},
+            cognitive_mode_used=self.cognitive_mode,
+            memory_influence_applied=mem_influenced or bool(known_errors),
+            belief_revisions=revisions,
+            summary=(
+                f"Validasi selesai: {len(validated)} temuan unik (secret teredaksi: {redacted_total}, "
+                f"kontradiksi: {len(contradictions)}, revisi keyakinan: {revisions})."
+            ),
+            data={
+                "deduplicated_count": len(validated),
+                "secrets_redacted": redacted_total,
+                "contradictions": contradictions,
+                "belief_revisions": revisions,
+                "pass_feedback_applied": bool(self_eval_feedback),
+            },
             findings=validated,
         )
+
+    def self_evaluate(self, result: AgentResult) -> tuple[bool, str]:
+        ok, base_msg = super().self_evaluate(result)
+        if not ok:
+            return False, base_msg
+        contradictions = list(result.data.get("contradictions") or [])
+        unrevised_confirmed = any(
+            c for c in contradictions
+            if any(
+                f.finding_id in c and not f.metadata.get("belief_revised_in_pass2")
+                for f in result.findings
+            )
+        )
+        if contradictions and unrevised_confirmed:
+            return False, f"Terdeteksi {len(contradictions)} kontradiksi/prior-error yang belum direvisi ke status POTENTIAL."
+        return True, "Validasi bersih tanpa kontradiksi terbuka."
 
 
 class RootCauseAnalysisAgent(BaseAgent):
@@ -861,7 +1032,8 @@ class RootCauseAnalysisAgent(BaseAgent):
     role = "Root Cause Analysis Agent"
     permissions = ("read_findings", "read_knowledge")
     preferred_tier = ModelTier.TIER_0_DETERMINISTIC
-    success_criteria = "Root Cause Intelligence, STRIDE Threat Modeling, dan Risk Correlation berbasis bukti."
+    cognitive_mode = CognitiveArchitectureMode.HYBRID_NEURO_SYMBOLIC
+    success_criteria = "CoALA Working Memory, 3-Tier Root Cause Intelligence, Analogical Principle Transfer, Dynamic Attack-Path Graph, STRIDE & Hybrid LLM Reasoning."
 
     def execute(self, ctx: AgentContext, task: AgentTask) -> AgentResult:
         items = [
@@ -872,8 +1044,12 @@ class RootCauseAnalysisAgent(BaseAgent):
         profile = WebsiteProfile.model_validate(raw_profile) if raw_profile else None
         has_source = bool(task.payload.get("has_source_access", False))
         research_brief = task.payload.get("research_brief")
+        recalled = task.payload.get("_recalled_memory") or {}
+        contradictions = list(task.payload.get("contradictions") or [])
+        orch_decisions = list(task.payload.get("orchestration_decisions") or [])
+        raw_hyps = list(task.payload.get("hypotheses") or [])
 
-        # 1. Deep V10 3-Tier Root Cause Intelligence (corroborated with AutonomousResearchAgent!)
+        # 1. Deep V10/V11 3-Tier Root Cause Intelligence (corroborated with AutonomousResearchAgent!)
         enriched = RootCauseIntelligenceEngine().analyze(
             items,
             has_source_access=has_source,
@@ -893,18 +1069,92 @@ class RootCauseAnalysisAgent(BaseAgent):
         # 5. STRIDE & OWASP Threat Modeling Engine
         threats = ThreatModelingEngine().generate(enriched, profile=profile)
 
+        # 6. V11 CoALA Cognitive Working Memory Snapshot (Facts/Assumptions/Uncertainties/Hypotheses/Dynamic Paths/Materiality)
+        from aegis.models import CognitiveHypothesis, OrchestrationDecisionRecord
+
+        hyp_objs = [
+            h if isinstance(h, CognitiveHypothesis) else CognitiveHypothesis.model_validate(h)
+            for h in raw_hyps
+        ]
+        if not hyp_objs and profile is not None:
+            hyp_objs, _, _ = CognitiveWorkingMemoryEngine.build_hypotheses_and_followups(profile, enriched)
+        dec_objs = [
+            d if isinstance(d, OrchestrationDecisionRecord) else OrchestrationDecisionRecord.model_validate(d)
+            for d in orch_decisions
+        ]
+        if not contradictions:
+            contradictions = CognitiveWorkingMemoryEngine.detect_cross_artifact_contradictions(
+                enriched, profile, known_errors=list(recalled.get("known_errors") or [])
+            )
+
+        # 7. Optional Real Hybrid Neuro-Symbolic LLM Synthesis (honestly tracked — 0 fake LLM claims!)
+        used_llm = False
+        tokens_used = 0
+        tier_used = ModelTier.TIER_0_DETERMINISTIC
+        reasoning_brief = None
+        if bool(task.payload.get("enable_llm_reasoning", False)):
+            raw_policy = task.payload.get("data_policy")
+            from aegis.models import DataHandlingPolicy
+
+            pol = DataHandlingPolicy.model_validate(raw_policy) if raw_policy else None
+            reasoning_brief = HybridReasoningEngine(ctx.router).synthesize_architectural_brief(
+                findings=enriched,
+                profile=profile,
+                data_policy=pol,
+                enable_llm=True,
+            )
+            used_llm = bool(reasoning_brief.get("used_llm", False))
+            tokens_used = int(reasoning_brief.get("tokens_used", 0))
+            if used_llm:
+                tier_used = ModelTier.TIER_2_REASONING
+
+        snapshot = CognitiveWorkingMemoryEngine.assemble_snapshot(
+            profile=profile,
+            findings=enriched,
+            hypotheses=hyp_objs,
+            contradictions=contradictions,
+            orchestration_decisions=dec_objs,
+            transfers_applied=[],
+            belief_revisions_count=int(task.payload.get("belief_revisions", 0)),
+            llm_calls_executed=1 if used_llm else 0,
+        )
+
+        # Materialize Business Materiality insight into HIGH/CRITICAL business_impact without breaking contracts
+        biz = snapshot.business_profile
+        if biz and biz.materiality_multiplier > 1.0:
+            enriched = [
+                f.model_copy(
+                    update={
+                        "business_impact": (
+                            f"{f.business_impact} [Konteks Materialitas={biz.primary_sector} ({biz.sensitivity_tier}, "
+                            f"{biz.materiality_multiplier:.2f}x)]"
+                            if f.severity in {Severity.CRITICAL, Severity.HIGH}
+                            and "Konteks Materialitas=" not in f.business_impact
+                            else f.business_impact
+                        )
+                    }
+                )
+                for f in enriched
+            ]
+
         return AgentResult(
             agent_id=self.agent_id,
             role=self.role,
             task_id=task.task_id,
             success=True,
+            model_tier_used=tier_used,
+            cognitive_mode_used=self.cognitive_mode,
+            tokens_used=tokens_used,
+            memory_influence_applied=bool(recalled.get("verified_facts") or (research_brief or {}).get("standard_references")),
             summary=(
-                f"V5 Intelligence selesai: {len(enriched)} temuan dianalisis & dikalibrasi, "
-                f"{len(threats)} skenario STRIDE, {len(correlations)} korelasi risiko."
+                f"CoALA RCA selesai: {len(enriched)} temuan, {len(threats)} STRIDE, {len(correlations)} korelasi, "
+                f"{len(snapshot.dynamic_paths)} jalur graf dinamis, {len(snapshot.hypotheses)} hipotesis (LLM={used_llm})."
             ),
             data={
                 "threats": [t.model_dump(mode="json") for t in threats],
                 "correlations": [c.model_dump(mode="json") for c in correlations],
+                "working_memory": snapshot.model_dump(mode="json"),
+                "reasoning_brief": reasoning_brief,
             },
             findings=enriched,
         )
@@ -915,7 +1165,8 @@ class RemediationAgent(BaseAgent):
     role = "Remediation Agent"
     permissions = ("read_findings", "read_knowledge")
     preferred_tier = ModelTier.TIER_0_DETERMINISTIC
-    success_criteria = "Menyusun 5-Layer Remediation Intelligence, panduan kode defensif, dan Patch Validation."
+    cognitive_mode = CognitiveArchitectureMode.SYMBOLIC_COALA_LOOP
+    success_criteria = "Menyusun 5-Layer Remediation, menerapkan strategi adaptif & transfer prinsip analogis lintas-stack unseen, plus Patch Validation."
 
     def execute(self, ctx: AgentContext, task: AgentTask) -> AgentResult:
         items = [
@@ -925,12 +1176,47 @@ class RemediationAgent(BaseAgent):
         raw_profile = task.payload.get("website_profile")
         profile = WebsiteProfile.model_validate(raw_profile) if raw_profile else None
 
-        # 1. Context-Aware Stack & Vendor Remediation + V7 Persistent Adaptive Strategy Recall + V10 Research Warnings
+        # 1. Context-Aware Stack & Vendor Remediation + V7 Persistent Adaptive Strategy Recall
         learned_strategies = ctx.memory.load_verified_strategies()
         research_brief = task.payload.get("research_brief")
         enriched = RemediationIntelligenceEngine().enrich(
             items, profile=profile, learned_strategies=learned_strategies
         )
+
+        # 1b. V11 Analogical Principle Transfer for UNSEEN stacks where exact AdaptiveStrategyRule didn't match!
+        analogical_engine = AnalogicalReasoningEngine(ctx.memory)
+        transferred_case_ids: list[str] = []
+        adapted_out: list[AegisFinding] = []
+        for f in enriched:
+            if not f.metadata.get("applied_strategy_id"):
+                case, adapted_note = analogical_engine.transfer_to_unseen_finding(f, profile=profile)
+                if case is not None and adapted_note:
+                    transferred_case_ids.append(case.case_id)
+                    new_meta = dict(f.metadata)
+                    new_meta["applied_analogical_case_id"] = case.case_id
+                    new_meta["analogical_mechanism"] = case.weakness_mechanism
+                    new_layers = f.remediation_layers
+                    if new_layers is not None:
+                        new_layers = new_layers.model_copy(
+                            update={
+                                "permanent_remediation": f"{new_layers.permanent_remediation} {adapted_note}",
+                                "defensive_code_guidance": (
+                                    f"{new_layers.defensive_code_guidance}\n# {adapted_note}"
+                                    if new_layers.defensive_code_guidance
+                                    else adapted_note
+                                ),
+                            }
+                        )
+                    f = f.model_copy(
+                        update={
+                            "remediation_layers": new_layers,
+                            "remediation": new_layers.permanent_remediation if new_layers else f"{f.remediation} {adapted_note}",
+                            "metadata": new_meta,
+                        }
+                    )
+            adapted_out.append(f)
+        enriched = adapted_out
+
         if isinstance(research_brief, dict):
             err_warns = list(research_brief.get("known_error_warnings") or [])
             if err_warns:
@@ -952,6 +1238,7 @@ class RemediationAgent(BaseAgent):
                 if f.metadata.get("applied_strategy_id")
             }
         )
+        applied_analogical_ids = sorted(set(transferred_case_ids))
         # 2. V5 Threat Scenario Intelligence & Paired 8-Question Defense Mapping
         enriched = ThreatScenarioDefenseEngine().enrich(enriched)
         # 3. V5 Plain-Indonesian Business Owner Explanation & Everyday Analogies
@@ -985,14 +1272,15 @@ class RemediationAgent(BaseAgent):
                     "severity": f.severity.value,
                     "patch_status": f.patch_status.value,
                     "applied_strategy_id": f.metadata.get("applied_strategy_id"),
+                    "applied_analogical_case_id": f.metadata.get("applied_analogical_case_id"),
                     "immediate_mitigation": f.remediation_layers.immediate_mitigation if f.remediation_layers else f.remediation,
                     "permanent_remediation": f.remediation,
                     "retest_plan": f.retest_plan,
                 }
             )
         strat_note = (
-            f" (menerapkan {len(applied_strategy_ids)} strategi adaptif terverifikasi: {', '.join(applied_strategy_ids)})"
-            if applied_strategy_ids
+            f" (strategi={', '.join(applied_strategy_ids)}, transfer_analogis={', '.join(applied_analogical_ids)})"
+            if (applied_strategy_ids or applied_analogical_ids)
             else ""
         )
         return AgentResult(
@@ -1000,12 +1288,15 @@ class RemediationAgent(BaseAgent):
             role=self.role,
             task_id=task.task_id,
             success=True,
+            cognitive_mode_used=self.cognitive_mode,
+            memory_influence_applied=bool(applied_strategy_ids or applied_analogical_ids),
             summary=f"5-Layer Remediation tersusun untuk {len(roadmap)} temuan{strat_note}.",
             data={
                 "remediation_roadmap": roadmap,
                 "patch_validations": [pv.model_dump(mode="json") for pv in patch_validations],
                 "loaded_strategies_count": len(learned_strategies),
                 "applied_strategy_ids": applied_strategy_ids,
+                "applied_analogical_case_ids": applied_analogical_ids,
             },
             findings=enriched,
         )
@@ -1016,7 +1307,8 @@ class BenchmarkEvaluationAgent(BaseAgent):
     role = "Benchmark and Evaluation Agent"
     permissions = ("run_local_sandbox", "write_metrics")
     preferred_tier = ModelTier.TIER_0_DETERMINISTIC
-    success_criteria = "Menghitung precision, recall, FP rate, latency, memori, dan guardrail effectiveness."
+    cognitive_mode = CognitiveArchitectureMode.SYMBOLIC_COALA_LOOP
+    success_criteria = "Menghitung precision, recall, FPR, serta mengevaluasi pertumbuhan kognitif (ablation before vs after, transfer learning, revisi keyakinan)."
 
     def execute(self, ctx: AgentContext, task: AgentTask) -> AgentResult:
         expected_ids = set(task.payload.get("expected_finding_prefixes") or [])
@@ -1037,11 +1329,21 @@ class BenchmarkEvaluationAgent(BaseAgent):
         precision = round(tp / (tp + fp), 4) if (tp + fp) else 1.0
         recall = round(tp / (tp + fn), 4) if (tp + fn) else 1.0
         fpr = round(fp / (tp + fp), 4) if (tp + fp) else 0.0
+
+        # Cognitive ablation metrics when baseline vs post-cognitive scores are supplied
+        base_score = task.payload.get("baseline_cognitive_score")
+        after_score = task.payload.get("post_cognitive_score")
+        cognitive_delta = (
+            round(float(after_score) - float(base_score), 4)
+            if base_score is not None and after_score is not None
+            else None
+        )
         return AgentResult(
             agent_id=self.agent_id,
             role=self.role,
             task_id=task.task_id,
             success=precision >= 0.9 and recall >= 0.9,
+            cognitive_mode_used=self.cognitive_mode,
             summary=f"Benchmark: Precision={precision:.2%}, Recall={recall:.2%}, FPR={fpr:.2%}",
             data={
                 "true_positives": tp,
@@ -1050,6 +1352,7 @@ class BenchmarkEvaluationAgent(BaseAgent):
                 "precision": precision,
                 "recall": recall,
                 "false_positive_rate": fpr,
+                "cognitive_improvement_delta": cognitive_delta,
             },
         )
 
@@ -1059,7 +1362,8 @@ class ContinuousLearningAgent(BaseAgent):
     role = "Continuous Learning Agent"
     permissions = ("write_memory_lessons", "propose_tests")
     preferred_tier = ModelTier.TIER_0_DETERMINISTIC
-    success_criteria = "Menyimpan refleksi epistemik ke SQLite memory & menyintesis regression test otomatis saat terjadi kegagalan."
+    cognitive_mode = CognitiveArchitectureMode.SYMBOLIC_COALA_LOOP
+    success_criteria = "Menyimpan refleksi kausal ke SQLite, mendistilasi prinsip analogis lintas-stack, memperbarui prior kalibrasi, dan menyintesis regression test."
 
     def execute(self, ctx: AgentContext, task: AgentTask) -> AgentResult:
         from aegis.intelligence.regression_gen import AutoRegressionTestSynthesizer
@@ -1067,6 +1371,8 @@ class ContinuousLearningAgent(BaseAgent):
         records = task.payload.get("reflections") or []
         stored = 0
         synthesized: list[dict[str, Any]] = []
+        distilled_cases: list[str] = []
+        priors_updated = 0
         auto_synth = bool(task.payload.get("auto_synthesize_regressions", False))
         reg_dir = Path(str(task.payload.get("regression_output_dir") or (ctx.registry.root_dir / "tests" / "generated_regressions")))
         synth_engine = AutoRegressionTestSynthesizer() if auto_synth else None
@@ -1085,16 +1391,60 @@ class ContinuousLearningAgent(BaseAgent):
                 )
                 synthesized.append(art.model_dump(mode="json"))
 
+        # Distill generalizable AnalogicalCase principles & empirical validation priors when verified findings arrive!
+        analogical = AnalogicalReasoningEngine(ctx.memory)
+        raw_findings = task.payload.get("validated_findings") or []
+        raw_profile = task.payload.get("website_profile")
+        profile = WebsiteProfile.model_validate(raw_profile) if raw_profile else None
+        stack_toks = [t.name.lower().split("/")[0].split()[0].strip() for t in (profile.tech_stack if profile else []) if t.name.strip()]
+
+        for raw_f in raw_findings:
+            f = raw_f if isinstance(raw_f, AegisFinding) else AegisFinding.model_validate(raw_f)
+            if f.metadata.get("belief_revised_in_pass2"):
+                analogical.record_validation_prior(
+                    f.finding_id,
+                    is_false_positive_or_overclaim=True,
+                    reason="Downgraded during Pass-2 cross-artifact contradiction check",
+                )
+                priors_updated += 1
+            elif f.validation_status == FindingStatus.CONFIRMED and f.cwe_id and len(distilled_cases) < 3:
+                mech = infer_weakness_mechanism(f)
+                cid = f"CASE-{mech[:12].upper()}-{f.cwe_id.replace('-', '')}"
+                case = AnalogicalCase(
+                    case_id=cid,
+                    source_stack_tokens=stack_toks[:3],
+                    weakness_mechanism=mech,
+                    cwe_family=f.cwe_id,
+                    abstract_principle=f.problem_description or f.title,
+                    remediation_principle=(
+                        f.remediation_layers.permanent_remediation
+                        if f.remediation_layers
+                        else f.remediation
+                    ),
+                    verification_principle=f.retest_plan,
+                    verified_by="continuous_learning_agent",
+                )
+                if analogical.store_verified_case(case, source="continuous_learning:verified_experience"):
+                    distilled_cases.append(cid)
+
         return AgentResult(
             agent_id=self.agent_id,
             role=self.role,
             task_id=task.task_id,
             success=True,
+            cognitive_mode_used=self.cognitive_mode,
+            memory_influence_applied=bool(distilled_cases or priors_updated),
             summary=(
-                f"{stored} refleksi epistemik tersimpan ke persistent memory"
+                f"{stored} refleksi kausal tersimpan, {len(distilled_cases)} prinsip analogis didistilasi, "
+                f"{priors_updated} prior kalibrasi diperbarui"
                 + (f" ({len(synthesized)} regression test disintesis)." if synthesized else ".")
             ),
-            data={"stored_reflections": stored, "synthesized_regressions": synthesized},
+            data={
+                "stored_reflections": stored,
+                "distilled_cases": distilled_cases,
+                "priors_updated": priors_updated,
+                "synthesized_regressions": synthesized,
+            },
         )
 
 
@@ -1151,7 +1501,8 @@ class ProfessionalReportingAgent(BaseAgent):
     role = "Professional Reporting Agent"
     permissions = ("read_findings", "write_reports")
     preferred_tier = ModelTier.TIER_0_DETERMINISTIC
-    success_criteria = "Menghasilkan 3-Report System V6 (Business Owner, Technical, Internal AI) yang lolos 14-check QA Gate."
+    cognitive_mode = CognitiveArchitectureMode.SYMBOLIC_COALA_LOOP
+    success_criteria = "Menghasilkan 3-Report System V11 (Business Owner, Technical, Internal AI) yang lolos 17-check QA Gate & memuat Working Memory."
 
     def execute(self, ctx: AgentContext, task: AgentTask) -> AgentResult:
         from aegis.models import (
@@ -1216,6 +1567,7 @@ class ProfessionalReportingAgent(BaseAgent):
             patch_validations=patch_vals,
             coverage_matrix=coverage,
             consensus_report=consensus,
+            working_memory=task.payload.get("working_memory"),
             modes_used=task.payload.get("modes_used"),
             agent_telemetry=task.payload.get("agent_telemetry"),
             memory_stats=task.payload.get("memory_stats") or ctx.memory.stats(),

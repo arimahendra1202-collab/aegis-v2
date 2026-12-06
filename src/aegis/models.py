@@ -146,6 +146,14 @@ class ModelTier(StrEnum):
     HOST_AI_PARALLEL = "HOST_AI_PARALLEL"
 
 
+class CognitiveArchitectureMode(StrEnum):
+    """Explicit classification of each agent's true decision architecture (no fake AI claims!)."""
+
+    DETERMINISTIC_GUARD = "DETERMINISTIC_GUARD"  # Policy / raw sensor / safety boundary (must not hallucinate)
+    SYMBOLIC_COALA_LOOP = "SYMBOLIC_COALA_LOOP"  # Closed-loop CoALA Working Memory + Analogical Case Transfer + Self-Critique
+    HYBRID_NEURO_SYMBOLIC = "HYBRID_NEURO_SYMBOLIC"  # CoALA loop + optional LLM/Host-AI semantic synthesis & belief challenge
+
+
 class EpistemicStatus(StrEnum):
     """Distinguishes verified facts from hypotheses, confirmed errors, and unverified data."""
 
@@ -378,15 +386,93 @@ class HostAiFindingEnrichment(BaseModel):
     contextual_threat_note: str | None = None
     stack_specific_patch_note: str | None = None
     business_owner_note: str | None = None
+    proposed_validation_status: str | None = None  # Host-AI challenge to VALIDATE/DOWNGRADE/KEEP
+
+
+class CognitiveHypothesis(BaseModel):
+    """Explicit working-memory hypothesis tracked through PROPOSED -> CORROBORATED/REFUTED/UNVERIFIABLE."""
+
+    hypothesis_id: str
+    statement: str
+    status: str = "PROPOSED"  # PROPOSED, CORROBORATED, REFUTED, UNVERIFIABLE_EXTERNALLY
+    confidence: float = Field(default=0.5, ge=0.0, le=1.0)
+    evidence_refs: list[str] = Field(default_factory=list)
+    followup_action: str = ""
+    source: str = "coala_cognitive_core"
+
+
+class DynamicAttackPath(BaseModel):
+    """Multi-hop risk propagation path dynamically traversed across ComponentRelation graphs."""
+
+    path_id: str
+    nodes: list[str]
+    edges: list[str]
+    trust_boundary: str
+    risk_summary: str
+    severity: Severity = Severity.MEDIUM
+
+
+class BusinessMaterialityProfile(BaseModel):
+    """Semantic business domain, data-sensitivity & risk materiality assessment inferred from observable URL signals."""
+
+    primary_sector: str = "Website Publik Umum"
+    secondary_facets: list[str] = Field(default_factory=list)
+    sensitivity_tier: str = "STANDARD"  # CRITICAL_DATA (Finansial/Medis), ACCOUNT_PII, STANDARD
+    materiality_multiplier: float = 1.0
+    critical_business_flows: list[str] = Field(default_factory=list)
+    rationale: str = ""
+
+
+class OrchestrationDecisionRecord(BaseModel):
+    """Records why MasterOrchestrator adapted or halted execution based on observed evidence."""
+
+    round_number: int
+    observation_summary: str
+    decision: str  # INITIAL_PLAN, ADAPT_TARGETED_PROBE, ESCALATE_HYBRID_REASONING, COMPLETE_SUFFICIENT, HALT_GUARDRAIL
+    reason: str
+    targets_queued: list[str] = Field(default_factory=list)
+
+
+class AnalogicalCase(BaseModel):
+    """Principle-based security reasoning case transferred across unseen tech stacks via structural similarity."""
+
+    case_id: str
+    source_stack_tokens: list[str] = Field(default_factory=list)
+    weakness_mechanism: str  # header_hardening, cookie_session, transport_tls, js_bundle_hygiene, api_surface_exposure, error_leakage, email_auth
+    cwe_family: str = ""
+    abstract_principle: str
+    remediation_principle: str
+    verification_principle: str
+    contraindications: list[str] = Field(default_factory=list)
+    verified_by: str = "aegis_learning_integrity"
+    success_count: int = 1
+
+
+class CognitiveWorkingMemorySnapshot(BaseModel):
+    """Shared CoALA Working Memory blackboard for one engagement."""
+
+    facts_count: int = 0
+    assumptions: list[str] = Field(default_factory=list)
+    uncertainties: list[str] = Field(default_factory=list)
+    hypotheses: list[CognitiveHypothesis] = Field(default_factory=list)
+    contradictions: list[str] = Field(default_factory=list)
+    dynamic_paths: list[DynamicAttackPath] = Field(default_factory=list)
+    business_profile: BusinessMaterialityProfile | None = None
+    orchestration_decisions: list[OrchestrationDecisionRecord] = Field(default_factory=list)
+    memory_transfers_applied: list[str] = Field(default_factory=list)
+    belief_revisions_count: int = 0
+    llm_calls_executed: int = 0
 
 
 class HostAiOverlay(BaseModel):
-    """Structured Host-AI Parallel Takeover payload merged into AEGIS reports & QA Gate."""
+    """Structured Host-AI Parallel Takeover payload merged into AEGIS reports, Working Memory, & QA Gate."""
 
     operator_ai: str = "Antigravity Host AI (Parallel Subagents)"
     execution_mode: str = "HOST_AI_PARALLEL_TAKEOVER"
     agent_contributions: list[HostAiAgentContribution] = Field(default_factory=list)
     finding_enrichments: list[HostAiFindingEnrichment] = Field(default_factory=list)
+    proposed_hypotheses: list[CognitiveHypothesis] = Field(default_factory=list)
+    proposed_cases: list[AnalogicalCase] = Field(default_factory=list)
     additional_threats: list[dict[str, Any]] = Field(default_factory=list)
     additional_business_summary: str | None = None
     qa_review_notes: list[str] = Field(default_factory=list)
@@ -494,6 +580,8 @@ class AgentCognitiveScorecard(BaseModel):
 
     agent_id: str
     role: str
+    cognitive_mode: CognitiveArchitectureMode = CognitiveArchitectureMode.DETERMINISTIC_GUARD
+    uses_llm_by_default: bool = False
     active_in_core_pipeline: bool
     decision_quality_score: float = Field(ge=0.0, le=1.0)
     independence_score: float = Field(ge=0.0, le=1.0)
@@ -698,10 +786,13 @@ class AgentResult(BaseModel):
     errors: list[str] = Field(default_factory=list)
     duration_ms: float = 0.0
     model_tier_used: ModelTier = ModelTier.TIER_0_DETERMINISTIC
+    cognitive_mode_used: CognitiveArchitectureMode = CognitiveArchitectureMode.DETERMINISTIC_GUARD
     tokens_used: int = 0
     recalled_lessons_count: int = 0
+    memory_influence_applied: bool = False
     self_evaluation_passed: bool = True
     refinement_passes: int = 1
+    belief_revisions: int = 0
     reflection: ReflectionRecord | None = None
 
 

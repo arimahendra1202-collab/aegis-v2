@@ -344,6 +344,8 @@ class MultiAgentCognitiveEvaluator:
                     AgentCognitiveScorecard(
                         agent_id=agent_id,
                         role=agent.role,
+                        cognitive_mode=agent.cognitive_mode,
+                        uses_llm_by_default=False,
                         active_in_core_pipeline=agent_id in CORE_PIPELINE_AGENTS,
                         decision_quality_score=base_quality,
                         independence_score=indep_score,

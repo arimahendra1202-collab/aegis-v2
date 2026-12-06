@@ -4,8 +4,8 @@ build-backend = "hatchling.build"
 
 [project]
 name = "aegis-v2"
-version = "0.10.0"
-description = "AEGIS V10 — URL-First Multi-Depth BFS Black-Box Security Posture, Complete URL Coverage Ledger, 3-Tier Root Cause Certainty & Adaptive Multi-Agent Platform"
+version = "0.11.0"
+description = "AEGIS V11 — Neuro-Symbolic CoALA Cognitive Security Intelligence, Closed-Loop OODA Planning, Analogical Case Transfer & 17-Check Honesty QA Platform"
 readme = "README.md"
 requires-python = ">=3.11,<3.14"
 license = { text = "MIT" }

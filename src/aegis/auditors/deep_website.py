@@ -26,7 +26,7 @@ from aegis.auditors.passive_tls import PassiveTlsInspector
 from aegis.auditors.passive_web import PassiveWebAuditor
 from aegis.auditors.url_crawler import PassiveUrlCrawler
 from aegis.governance.sanitizer import UntrustedDataSanitizer
-from aegis.governance.scope_guardian import AuthorizationScopeGuardian
+from aegis.governance.scope_guardian import AuthorizationScopeGuardian, ScopeViolationError
 from aegis.models import (
     AegisFinding,
     AuthorizationContract,
@@ -35,6 +35,7 @@ from aegis.models import (
     FindingStatus,
     OperationMode,
     RootCauseCategory,
+    RootCauseCertainty,
     Severity,
     TechnologySignal,
     ToolExecutionStatus,
@@ -448,6 +449,188 @@ class DeepWebsiteAnalyzer:
             limitations=limitations,
         )
         return profile, findings
+
+    def probe_adaptive_followups(
+        self,
+        profile: WebsiteProfile,
+        candidate_urls: list[str],
+        *,
+        contract: AuthorizationContract | None = None,
+        sandbox_localhost_only: bool = False,
+    ) -> tuple[WebsiteProfile, list[AegisFinding], list[str]]:
+        """Round-2 Adaptive Passive Verification triggered by MasterOrchestrator based on Round-1 hypotheses."""
+        import json as _json
+
+        new_findings: list[AegisFinding] = []
+        verified_urls: list[str] = []
+        crawled = list(profile.crawled_urls)
+        ledger = list(profile.url_coverage_ledger)
+        relations = list(profile.component_relations)
+        api_docs = list(profile.public_api_docs)
+        tool_statuses = list(profile.tool_statuses)
+        seen_fids: set[str] = set()
+        t0 = time.perf_counter()
+
+        with httpx.Client(
+            timeout=min(self.timeout, 5.0),
+            follow_redirects=True,
+            headers={"User-Agent": "AEGIS-V11-AdaptiveRound2/0.11"},
+        ) as client:
+            for url in candidate_urls[:8]:
+                try:
+                    self.guardian.authorize(
+                        contract=contract,
+                        target=url,
+                        method="deep_website_observe",
+                        capability_id=CAPABILITY_ID,
+                        mode=OperationMode.MODE_B_DEEP_WEBSITE,
+                        sandbox_localhost_only=sandbox_localhost_only,
+                    )
+                except ScopeViolationError as exc:
+                    if "rate limit" in str(exc).lower():
+                        break
+                    raise
+                try:
+                    resp = client.get(url)
+                except httpx.HTTPError as exc:
+                    ledger.append(
+                        UrlCoverageEntry(
+                            url=url,
+                            status=UrlCoverageStatus.INACCESSIBLE_ERROR,
+                            depth=2,
+                            discovered_from="orchestrator_round2_hypothesis",
+                            reason=f"Probe adaptif Round 2 gagal ({type(exc).__name__}).",
+                        )
+                    )
+                    continue
+
+                if resp.status_code != 200:
+                    ledger.append(
+                        UrlCoverageEntry(
+                            url=url,
+                            status=(
+                                UrlCoverageStatus.INACCESSIBLE_AUTH_REQUIRED
+                                if resp.status_code in {401, 403}
+                                else UrlCoverageStatus.INACCESSIBLE_ERROR
+                            ),
+                            http_status=resp.status_code,
+                            depth=2,
+                            discovered_from="orchestrator_round2_hypothesis",
+                            reason=f"Probe adaptif Round 2 mengembalikan HTTP {resp.status_code}.",
+                        )
+                    )
+                    continue
+
+                body = resp.text[:150_000].strip()
+                low_head = body[:300].lower()
+                if not body or low_head.startswith(("<!doctype html", "<html")):
+                    continue
+
+                try:
+                    parsed_json = _json.loads(body)
+                except ValueError:
+                    continue
+                if not isinstance(parsed_json, dict):
+                    continue
+
+                verified_urls.append(url)
+                if url not in crawled:
+                    crawled.append(url)
+                ledger.append(
+                    UrlCoverageEntry(
+                        url=url,
+                        status=UrlCoverageStatus.INSPECTED,
+                        http_status=200,
+                        depth=2,
+                        discovered_from="orchestrator_round2_hypothesis",
+                        reason="Diverifikasi adaptif oleh Round 2 MasterOrchestrator.",
+                    )
+                )
+
+                # Inspect discovered OpenAPI/Swagger specification
+                if ("openapi" in parsed_json or "swagger" in parsed_json) and "paths" in parsed_json:
+                    if url not in api_docs:
+                        api_docs.append(url)
+                    paths_dict = parsed_json.get("paths") or {}
+                    path_keys = list(paths_dict.keys())[:10] if isinstance(paths_dict, dict) else []
+                    has_global_sec = bool(parsed_json.get("security"))
+                    unauth_sensitive = [
+                        p
+                        for p in path_keys
+                        if any(k in str(p).lower() for k in ("admin", "user", "order", "payment", "internal", "export"))
+                        and not has_global_sec
+                    ]
+                    relations.append(
+                        ComponentRelation(
+                            source_component=profile.final_url or profile.target_url,
+                            relation_type="ADAPTIVE_PROBE_DISCOVERED",
+                            target_component=url,
+                            security_note=f"OpenAPI spec terbuka ({len(paths_dict)} paths); unauth_sensitive={unauth_sensitive[:3]}",
+                        )
+                    )
+                    fid = "WEB-API-PUBLIC-SPEC-EXPOSED"
+                    if fid not in seen_fids:
+                        seen_fids.add(fid)
+                        sev = Severity.MEDIUM if unauth_sensitive else Severity.LOW
+                        new_findings.append(
+                            AegisFinding(
+                                finding_id=fid,
+                                title=f"Dokumentasi Spesifikasi OpenAPI/Swagger Dapat Diunduh Publik ({len(paths_dict)} Endpoint)",
+                                affected_component=url,
+                                sanitized_evidence=(
+                                    f"Probe adaptif Round 2 menemukan `{url}` (HTTP 200 JSON OpenAPI/Swagger valid) "
+                                    f"memuat {len(paths_dict)} rute: {', '.join(path_keys[:5])}."
+                                ),
+                                validation_status=FindingStatus.CONFIRMED,
+                                confidence=0.95,
+                                severity=sev,
+                                cwe_id="CWE-200",
+                                cvss_score=5.3 if sev == Severity.MEDIUM else 3.7,
+                                asvs_ref="OWASP API9:2023 / ASVS 5.0 V13.1",
+                                root_cause="Spesifikasi OpenAPI/Swagger aktif di lingkungan produksi tanpa pembatasan akses internal atau autentikasi dokumentasi.",
+                                root_cause_category=RootCauseCategory.DEPLOYMENT,
+                                root_cause_certainty=RootCauseCertainty.PROVEN_OBSERVABLE,
+                                user_impact="Pihak eksternal memperoleh peta lengkap struktur endpoint API, parameter, dan skema permintaan aplikasi.",
+                                business_impact="Mempercepat pemetaan endpoint sensitif/admin oleh pihak luar apabila ada kontrol otorisasi yang longgar.",
+                                remediation="Nonaktifkan atau batasi akses `/openapi.json`/`/swagger-ui` hanya pada jaringan internal/staging dengan autentikasi.",
+                                retest_plan=f"Kirim GET ke `{url}` di produksi dan pastikan mengembalikan HTTP 404/401/403.",
+                                external_verification_boundary=(
+                                    "Pemeriksaan pasif Round 2 memverifikasi spesifikasi OpenAPI terbuka secara publik; "
+                                    "apakah endpoint backend di dalamnya benar-benar menegakkan auth di middleware tetap perlu uji Mode C/D."
+                                ),
+                                affected_urls=[url],
+                                source_capability=CAPABILITY_ID,
+                            )
+                        )
+                elif "files" in parsed_json and ("manifest" in url.lower()):
+                    relations.append(
+                        ComponentRelation(
+                            source_component=profile.final_url or profile.target_url,
+                            relation_type="ADAPTIVE_PROBE_DISCOVERED",
+                            target_component=url,
+                            security_note="Frontend build asset-manifest.json discovered adaptively",
+                        )
+                    )
+
+        ms = round((time.perf_counter() - t0) * 1000, 1)
+        tool_statuses.append(
+            ToolExecutionStatus(
+                tool_name="orchestrator_adaptive_round2_probe",
+                status="OK",
+                detail=f"Menguji {len(candidate_urls[:8])} kandidat hipotesis; {len(verified_urls)} artefak terkonfirmasi.",
+                duration_ms=ms,
+            )
+        )
+        updated_profile = profile.model_copy(
+            update={
+                "crawled_urls": crawled,
+                "url_coverage_ledger": ledger,
+                "component_relations": relations[:140],
+                "public_api_docs": api_docs,
+                "tool_statuses": tool_statuses,
+            }
+        )
+        return updated_profile, new_findings, verified_urls
 
     def _evaluate_csp_quality(self, target_url: str, csp: str) -> list[AegisFinding]:
         if not csp:

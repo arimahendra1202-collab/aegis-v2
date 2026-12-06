@@ -1,9 +1,9 @@
-# PROJECT AEGIS V10
-**URL-First Multi-Depth Black-Box Security Posture, Complete URL Coverage Honesty, 3-Tier Root Cause Certainty & Adaptive Multi-Agent Platform**
+# PROJECT AEGIS V11
+**Neuro-Symbolic CoALA Cognitive Security Intelligence, Closed-Loop OODA Planning, Analogical Case Transfer & URL-First Black-Box Platform**
 
-> **URL-FIRST · COVERAGE-HONEST · RESEARCH FIRST · REUSE FIRST · EVIDENCE-BOUND · CONTINUOUSLY LEARN**
+> **URL-FIRST · COALA CLOSED-LOOP · ANALOGICAL TRANSFER · COGNITIVE-HONEST · EVIDENCE-BOUND · SAFE BY DESIGN**
 
-AEGIS V10 (`v0.10.0`) dirancang khusus untuk skenario nyata konsultan keamanan di mana klien **cukup memberikan URL website** (tanpa source code, akses database, SSH, maupun akun admin). Dari satu URL saja, AEGIS menjalankan Mode A + Mode B (DNS/SPF-depth/DMARC/CAA/Dangling CNAME, TLS, **Multi-Depth Priority BFS Crawler** `--max-pages 30 --max-depth 3` anti-pagination-trap, **Complete 7-Status URL Coverage Ledger**, **Completeness Self-Awareness**, Cross-Page Header Drift, Component Relation Graph, Public JS Bundle Secret/SourceMap/BaaS Posture, **3-Tier Root Cause Certainty** `PROVEN_OBSERVABLE` / `INDICATIVE_HYPOTHESIS` / `UNKNOWABLE_EXTERNALLY`, **16-Check QA Gate** `QA-16-COMPLETENESS-HONESTY`, & 3-Report System) sambil mempertahankan Mode C/D sebagai fasilitas tambahan berotorisasi, 16 agent fungsional (`0` overlap), memori 8 lapis anti OWASP ASI06, dan hemat resource (`0 token` / `\$0.00` di Tier 0, Windows 11, ~5.5 MB RAM).
+AEGIS V11 (`v0.11.0`) mempertahankan arsitektur **URL-First Black-Box** (cukup URL tanpa source code/DB/SSH) dan **16 agent** tanpa pembengkakan jumlah agent, sekaligus meningkatkan inti kecerdasan menjadi **CoALA Cognitive Architecture**: **Closed-Loop OODA Planning** (Round 1 → evaluasi hipotesis → Round 2 adaptif), **Analogical Principle Transfer** ke stack *unseen* via SQLite+`sqlite-vec`, **Pass 1→2 Self-Evaluation & Belief Revision**, **Graf Jalur Dinamis (`GRAPH-PATH-*`)**, **Profil Materialitas Bisnis Semantik**, taksonomi jujur (`8 DETERMINISTIC_GUARD` / `7 SYMBOLIC_COALA_LOOP` / `1 HYBRID_NEURO_SYMBOLIC` dengan pelaporan eksplisit `llm_calls_executed`), serta **17-Check QA Gate (`QA-17`)** dengan biaya `$0.00` di mode Tier 0/offline (~4–5.6 MB RAM).
 
 ---
 

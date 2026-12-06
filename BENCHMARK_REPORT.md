@@ -85,4 +85,20 @@ Menguji skenario website modern jauh lebih kompleks (hanya 1 URL input, 0 source
 | **16-Check QA Gate (`QA-16-COMPLETENESS-HONESTY`)** | 15 checks | **`16` checks (`PASS`) · Overclaim Trap Caught (`True`)** | Memblokir klaim palsu `"100% seluruh URL diperiksa"` & laporan parsial tanpa disclosure |
 | **Biaya, Waktu & Memori** | — | **`0 token` / `\$0.00` · `3743.03 ms` · `5.46 MB` RAM** | 65/65 pytest PASS, 0 Ruff errors, 0 self-audit findings |
 
+---
+
+## 5. Benchmark Ablasi Kognitif AEGIS V11 (`bench-v11-cog-20261206-035732` — Bukti Pertumbuhan Kecerdasan Nyata)
+
+Mengukur secara terkontrol peningkatan **penalaran, adaptasi closed-loop, transfer lintas-stack, dan revisi keyakinan** tanpa menambah jumlah agent (tetap 16 agent) dan tanpa menyembunyikan status mode kognitif aktual:
+
+| Eksperimen Ablasi Kognitif | Baseline Sebelum (V10 Static / Memory OFF) | Sesudah Upgrade (AEGIS V11 CoALA Loop) | Bukti Objektif |
+|---|---|---|---|
+| **Ablation 1: Single-Pass Statis vs Closed-Loop OODA Round 2** | `2` temuan (**`/openapi.json` tidak ditemukan**, karena hanya ada di hint JS & SPA) | **`3` temuan (`ADAPT_TARGETED_PROBE` Round 2 menemukan `/openapi.json`)** | `MasterOrchestrator` mengevaluasi Round 1, membentuk `HYP-01-DYNAMIC-API-SURFACE`, dan menjadwalkan probe pasif terarah |
+| **Ablation 2: Transfer Prinsip Analogis ke Stack Unseen (`FastAPI / Starlette`)** | **0%** (`0` `AdaptiveStrategyRule` cocok; memori dimatikan) | **100% (`+100%`)** pasca *cold restart* (`CASE-GENERAL_CWE--CWE200`) | Transfer prinsip CWE-200 ke stack baru dengan **0 cross-stack drift** (tidak menyalin `next.config.mjs` ke FastAPI) |
+| **Ablation 3: Self-Evaluation Pass 1 → Pass 2 & Deteksi Kontradiksi** | Pass 1 langsung dianggap `eval_passed=True` (no revision) | **`refinement_passes=2` · `belief_revisions=1` · `CONFIRMED -> POTENTIAL`** | `FindingValidationAgent` menangkap konflik `nginx.conf` pada `Vercel` + prior error memori, merevisi via `_self_eval_feedback` |
+| **Ablation 4: Graf Jalur Dinamis & Materialitas Bisnis Semantik** | Tag konteks 4-keyword | **`3` jalur `GRAPH-PATH-*` + Sektor `Layanan Finansial / Transaksional` (`CRITICAL_DATA`)** | Traversing graf `PAGE -> SCRIPT -> SOURCEMAP/API` & penilaian sensitivitas data otomatis |
+| **Ablation 5: Kejujuran Taksonomi 16 Agent & 17-Check QA Gate** | Semua 16 agent seolah berlabel seragam | **`8 DETERMINISTIC_GUARD` · `7 SYMBOLIC_COALA_LOOP` · `1 HYBRID_NEURO_SYMBOLIC` · `llm_calls=0`** | **`17` checks (`PASS`)** · Trap kontradiksi & klaim LLM palsu tertangkap `QA-17` |
+| **Efisiensi & Validasi Penuh** | — | **`0 token` / `\$0.00` · `4570.36 ms` · `3.96 MB` RAM** | 67/67 pytest PASS, 0 Ruff errors, 0 Bandit/Gitleaks/SAST self-audit findings |
+
+
 

@@ -598,6 +598,7 @@ class ReportGenerator:
         modes_used: list[str] | None = None,
         coverage_matrix: list[SecurityCoverageItem] | None = None,
         consensus_report: ConsensusReport | None = None,
+        working_memory: dict[str, Any] | None = None,
         qa_result: ReportQaResult | None = None,
         agent_telemetry: list[dict[str, Any]] | None = None,
         host_ai_meta: dict[str, Any] | None = None,
@@ -696,6 +697,7 @@ class ReportGenerator:
             "patch_validations": patch_validations or [],
             "coverage_matrix": cov,
             "consensus_report": consensus_report,
+            "working_memory": working_memory,
             "qa_result": qa_result,
             "posture_svg": posture_svg,
             "threat_svgs": threat_svgs,
@@ -925,6 +927,29 @@ class ReportGenerator:
                     f"{c.amplification_explanation} *(Prioritas: {c.mitigation_priority})*"
                 )
 
+        wm = ctx.get("working_memory")
+        if isinstance(wm, dict) and wm:
+            biz = wm.get("business_profile") or {}
+            lines.extend(
+                [
+                    "",
+                    "## 5b. CoALA Cognitive Working Memory (Fakta vs Hipotesis vs Graf Dinamis)",
+                    f"- **Fakta Terobservasi:** `{wm.get('facts_count', 0)}` | **Revisi Keyakinan (Pass 1->2 / Host-AI):** `{wm.get('belief_revisions_count', 0)}` | **LLM Eksternal/Lokal Dipanggil:** `{wm.get('llm_calls_executed', 0)}`",
+                ]
+            )
+            if isinstance(biz, dict) and biz.get("primary_sector"):
+                lines.append(
+                    f"- **Profil Materialitas Bisnis:** `{biz.get('primary_sector')}` (`{biz.get('sensitivity_tier')}`, multiplier `{biz.get('materiality_multiplier')}x`) — {biz.get('rationale', '')}"
+                )
+            for h in wm.get("hypotheses") or []:
+                lines.append(f"- **Hipotesis [{h.get('hypothesis_id')} | {h.get('status')} | {int(float(h.get('confidence', 0))*100)}%]:** {h.get('statement')}")
+            for dp in wm.get("dynamic_paths") or []:
+                lines.append(f"- **Jalur Graf Dinamis [{dp.get('path_id')} | {dp.get('severity')}]:** {dp.get('risk_summary')}")
+            if wm.get("memory_transfers_applied"):
+                lines.append(f"- **Transfer Prinsip Analogis Lintas-Stack:** `{', '.join(wm['memory_transfers_applied'])}`")
+            if wm.get("contradictions"):
+                lines.append("- **Kontradiksi Terdeteksi:** " + " | ".join(str(x) for x in wm["contradictions"]))
+
         if ctx["coverage_matrix"]:
             lines.extend(
                 [
@@ -1120,14 +1145,16 @@ class ReportGenerator:
             lines.extend(
                 [
                     "",
-                    "| Agent ID | Status | Tier | Durasi | Tokens | Ringkasan |",
-                    "| :--- | :---: | :--- | :---: | :---: | :--- |",
+                    "| Agent ID | Status | Mode Kognitif | Mem | Rev | Tier | Durasi | Ringkasan |",
+                    "| :--- | :---: | :--- | :---: | :---: | :--- | :---: | :--- |",
                 ]
             )
             for row in ctx["agent_telemetry"]:
                 lines.append(
                     f"| `{row['agent_id']}` | `{'OK' if row['success'] else 'FAIL'}` | "
-                    f"`{row['model_tier']}` | {row['duration_ms']} ms | {row['tokens_used']} | {row['summary']} |"
+                    f"`{row.get('cognitive_mode', 'DETERMINISTIC_GUARD')}` | "
+                    f"{'Y' if row.get('memory_influenced') else '-'} | {row.get('belief_revisions', 0)} | "
+                    f"`{row['model_tier']}` | {row['duration_ms']} ms | {row['summary']} |"
                 )
         else:
             lines.append("- Tidak ada telemetri agent yang dikirimkan.")
@@ -1205,6 +1232,7 @@ class ReportGenerator:
             "consensus_report": (
                 ctx["consensus_report"].model_dump(mode="json") if ctx.get("consensus_report") else None
             ),
+            "working_memory": ctx.get("working_memory"),
             "host_ai_meta": ctx.get("host_ai_meta"),
             "profile": ctx["profile"].model_dump(mode="json") if ctx["profile"] else None,
             "findings": [f.model_dump(mode="json") for f in ctx["findings"]],
@@ -1271,6 +1299,7 @@ class ReportGenerator:
             correlations=kwargs.get("correlations"),
             deferred_actions=kwargs.get("deferred_actions"),
             consensus_report=kwargs.get("consensus_report"),
+            working_memory=kwargs.get("working_memory"),
             modes_used=kwargs.get("modes_used"),
             technical_md=draft_tech_md,
             business_md=draft_biz_md,
